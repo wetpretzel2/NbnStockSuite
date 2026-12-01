@@ -101,10 +101,18 @@
 
         </DataGrid>
 
-        <Button Grid.Row="3"
-                Content="Remove Selected"
-                Command="{Binding RemoveSelectedCommand}"
-                HorizontalAlignment="Left" />
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    Spacing="16">
+            <Button Content="Remove Selected"
+                    Command="{Binding RemoveSelectedCommand}" />
+
+            <Button Content="Clear Batch"
+                    Command="{Binding ClearBatchCommand}" />
+
+            <Button Content="Consume Batch"
+                    Command="{Binding ConsumeBatchCommand}" />
+        </StackPanel>
 
     </Grid>
 

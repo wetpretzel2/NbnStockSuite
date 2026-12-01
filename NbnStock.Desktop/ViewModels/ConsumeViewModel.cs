@@ -26,6 +26,8 @@ public class ConsumeViewModel : INotifyPropertyChanged
     public RelayCommand AddConsumableCommand { get; }
     public RelayCommand AddSerialCommand { get; }
     public RelayCommand RemoveSelectedCommand { get; }
+    public RelayCommand ClearBatchCommand { get; }
+    public RelayCommand ConsumeBatchCommand { get; }
     
 
     private PendingStockEntry? _selectedBatchEntry;
@@ -113,6 +115,8 @@ public class ConsumeViewModel : INotifyPropertyChanged
         AddConsumableCommand = new RelayCommand(AddConsumable);
         AddSerialCommand = new RelayCommand(AddSerial);
         RemoveSelectedCommand = new RelayCommand(RemoveSelected);
+        ClearBatchCommand = new RelayCommand(ClearBatch);
+        ConsumeBatchCommand = new RelayCommand(ConsumeBatch);
     }
 
     private void AddSerial()
@@ -230,6 +234,60 @@ public class ConsumeViewModel : INotifyPropertyChanged
         StatusMessage = removedEntry.IsSerialised
             ? $"Removed {removedEntry.Name} ({removedEntry.SerialNumber}) from the batch."
             : $"Removed {removedEntry.Quantity} × {removedEntry.Name} from the batch.";
+    }
+
+    private void ClearBatch()
+    {
+        PendingBatch.Clear();
+        SelectedBatchEntry = null;
+        StatusMessage = "Batch cleared.";
+    }
+
+    private void ConsumeBatch()
+    {
+        if (PendingBatch.Count == 0)
+        {
+            StatusMessage = "There are no items to consume.";
+            return;
+        }
+
+        var stockRepository = new StockRepository();
+        var serialisedRepository = new SerialisedUnitRepository();
+        var selectedStockItemId = SelectedStockItem?.Id;
+        var savedCount = 0;
+
+        try
+        {
+            while (PendingBatch.Count > 0)
+            {
+                var entry = PendingBatch[0];
+                if (entry.IsSerialised)
+                    serialisedRepository.MarkUnitInstalled(entry.SerialNumber);
+                else
+                    stockRepository.ConsumeStock(entry.StockItemId, entry.Quantity);
+
+                PendingBatch.RemoveAt(0);
+                savedCount++;
+            }
+
+            SelectedBatchEntry = null;
+            StatusMessage = $"Recorded consumption for {savedCount} batch entries.";
+        }
+        catch (Exception ex)
+        {
+            SelectedBatchEntry = PendingBatch.FirstOrDefault();
+            StatusMessage = $"Saved {savedCount} entries. Stopped with {PendingBatch.Count} pending: {ex.Message}";
+        }
+
+        try
+        {
+            LoadStockItems();
+            SelectedStockItem = StockItems.FirstOrDefault(item => item.Id == selectedStockItemId);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage += $" Could not refresh available stock: {ex.Message}";
+        }
     }
 
     private void LoadStockItems()
