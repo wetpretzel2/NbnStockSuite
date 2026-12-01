@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using NbnStock.Core.Models;
+using NbnStock.Core.Repositories;
 using NbnStock.Core.Services;
 
 namespace NbnStock.Desktop.ViewModels;
@@ -23,6 +24,8 @@ public class ConsumeViewModel : INotifyPropertyChanged
     public ObservableCollection<PendingStockEntry> PendingBatch { get; } = [];
     
     public RelayCommand AddConsumableCommand { get; }
+    public RelayCommand AddSerialCommand { get; }
+    public RelayCommand RemoveSelectedCommand { get; }
     
 
     private PendingStockEntry? _selectedBatchEntry;
@@ -108,7 +111,71 @@ public class ConsumeViewModel : INotifyPropertyChanged
     {
         LoadStockItems();
         AddConsumableCommand = new RelayCommand(AddConsumable);
+        AddSerialCommand = new RelayCommand(AddSerial);
+        RemoveSelectedCommand = new RelayCommand(RemoveSelected);
     }
+
+    private void AddSerial()
+    {
+        if (SelectedStockItem is not { IsSerialised: true } item)
+        {
+            StatusMessage = "Select a serialised stock item.";
+            return;
+        }
+
+        var serial = SerialInput.Trim();
+        if (serial.StartsWith("S", StringComparison.OrdinalIgnoreCase))
+            serial = serial[1..];
+
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            StatusMessage = "Enter a serial number.";
+            return;
+        }
+
+        if (PendingBatch.Any(entry => entry.IsSerialised &&
+                string.Equals(entry.SerialNumber, serial, StringComparison.OrdinalIgnoreCase)))
+        {
+            StatusMessage = $"Serial {serial} is already in the batch.";
+            SerialInput = "";
+            return;
+        }
+
+        var repository = new SerialisedUnitRepository();
+        var unit = repository.GetSerialisedUnitBySerial(serial);
+        SerialInput = "";
+
+        if (unit == null)
+        {
+            StatusMessage = $"Serial {serial} was not found in inventory.";
+            return;
+        }
+
+        if (unit.StockItemId != item.Id)
+        {
+            StatusMessage = $"Serial {serial} belongs to a different stock item.";
+            return;
+        }
+
+        if (unit.Status != UnitStatus.OnHand)
+        {
+            StatusMessage = $"Cannot consume serial {serial}. Its current status is {unit.Status}.";
+            return;
+        }
+
+        PendingBatch.Add(new PendingStockEntry
+        {
+            StockItemId = item.Id,
+            ItemCode = item.ItemCode,
+            Name = item.Name,
+            IsSerialised = true,
+            Quantity = 1,
+            SerialNumber = unit.SerialNumber
+        });
+
+        StatusMessage = $"Added {item.Name} ({unit.SerialNumber}) to the batch.";
+    }
+
     private void AddConsumable()
     {
         if (SelectedStockItem is not { IsSerialised: false } item)
@@ -146,6 +213,23 @@ public class ConsumeViewModel : INotifyPropertyChanged
 
         StatusMessage = $"Added {quantity} × {item.Name} to the batch.";
         QuantityInput = "";
+    }
+
+    private void RemoveSelected()
+    {
+        var removedEntry = SelectedBatchEntry;
+        if (removedEntry == null)
+        {
+            StatusMessage = "Select an item to remove.";
+            return;
+        }
+
+        PendingBatch.Remove(removedEntry);
+        SelectedBatchEntry = null;
+
+        StatusMessage = removedEntry.IsSerialised
+            ? $"Removed {removedEntry.Name} ({removedEntry.SerialNumber}) from the batch."
+            : $"Removed {removedEntry.Quantity} × {removedEntry.Name} from the batch.";
     }
 
     private void LoadStockItems()

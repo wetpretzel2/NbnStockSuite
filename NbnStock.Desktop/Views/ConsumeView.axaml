@@ -5,7 +5,7 @@
              x:Class="NbnStock.Desktop.Views.ConsumeView"
              x:DataType="viewModels:ConsumeViewModel">
 
-    <Grid RowDefinitions="Auto,Auto,*"
+    <Grid RowDefinitions="Auto,Auto,*,Auto"
           RowSpacing="16">
 
         <TextBlock Grid.Row="0"
@@ -56,7 +56,16 @@
 
                 <TextBox Width="320"
                          HorizontalAlignment="Left"
-                         Text="{Binding SerialInput}" />
+                         Text="{Binding SerialInput}">
+                    <TextBox.KeyBindings>
+                        <KeyBinding Gesture="Enter"
+                                    Command="{Binding AddSerialCommand}" />
+                    </TextBox.KeyBindings>
+                </TextBox>
+
+                <Button Content="Add to Batch"
+                        Command="{Binding AddSerialCommand}"
+                        HorizontalAlignment="Left" />
 
             </StackPanel>
 
@@ -91,6 +100,11 @@
             </DataGrid.Columns>
 
         </DataGrid>
+
+        <Button Grid.Row="3"
+                Content="Remove Selected"
+                Command="{Binding RemoveSelectedCommand}"
+                HorizontalAlignment="Left" />
 
     </Grid>
 
