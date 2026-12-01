@@ -22,6 +22,8 @@ public class ConsumeViewModel : INotifyPropertyChanged
     public ObservableCollection<StockItem> StockItems { get; } = [];
     
     public ObservableCollection<PendingStockEntry> PendingBatch { get; } = [];
+
+    public int BatchEntryCount => PendingBatch.Count;
     
     public RelayCommand AddConsumableCommand { get; }
     public RelayCommand AddSerialCommand { get; }
@@ -112,6 +114,8 @@ public class ConsumeViewModel : INotifyPropertyChanged
     public ConsumeViewModel()
     {
         LoadStockItems();
+        PendingBatch.CollectionChanged += (_, _) => OnPropertyChanged(nameof(BatchEntryCount));
+
         AddConsumableCommand = new RelayCommand(AddConsumable);
         AddSerialCommand = new RelayCommand(AddSerial);
         RemoveSelectedCommand = new RelayCommand(RemoveSelected);

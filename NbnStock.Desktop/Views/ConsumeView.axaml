@@ -104,6 +104,11 @@
         <StackPanel Grid.Row="3"
                     Orientation="Horizontal"
                     Spacing="16">
+            <TextBlock VerticalAlignment="Center">
+                <Run Text="Total Items in Batch: " />
+                <Run Text="{Binding BatchEntryCount}" />
+            </TextBlock>
+
             <Button Content="Remove Selected"
                     Command="{Binding RemoveSelectedCommand}" />
 
