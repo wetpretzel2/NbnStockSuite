@@ -263,12 +263,13 @@ public class ReceiveViewModel : INotifyPropertyChanged
 
         var stockRepository = new StockRepository();
         var serialisedRepository = new SerialisedUnitRepository();
-        var receivedCount = PendingBatch.Count;
+        var receivedCount = 0;
 
         try
         {
-            foreach (var entry in PendingBatch)
+            while (PendingBatch.Count > 0)
             {
+                var entry = PendingBatch[0];
                 if (entry.IsSerialised)
                 {
                     serialisedRepository.ReceiveSerialisedUnit(
@@ -281,19 +282,25 @@ public class ReceiveViewModel : INotifyPropertyChanged
                         entry.StockItemId,
                         entry.Quantity);
                 }
+
+                PendingBatch.RemoveAt(0);
+                receivedCount++;
             }
 
-            PendingBatch.Clear();
             SelectedBatchEntry = null;
-            OnPropertyChanged(nameof(BatchEntryCount));
 
             StatusMessage =
                 $"Successfully received {receivedCount} entries into inventory.";
         }
         catch (Exception ex)
         {
+            SelectedBatchEntry = PendingBatch.FirstOrDefault();
             StatusMessage =
-                $"Failed to receive batch: {ex.Message}";
+                $"Received {receivedCount} entries. Stopped with {PendingBatch.Count} pending: {ex.Message}";
+        }
+        finally
+        {
+            OnPropertyChanged(nameof(BatchEntryCount));
         }
     }
 
