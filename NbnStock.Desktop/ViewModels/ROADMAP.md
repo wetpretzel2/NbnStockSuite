@@ -1,0 +1,148 @@
+
+
+**Planning baseline:** 12 December 2026
+
+## 1. Purpose and origin
+
+NbnStockSuite exists to manage NBN Fixed Wireless field inventory and reduce manual administration for a technician working in regional Queensland. It must remain useful without internet connectivity. Its scope includes serialised equipment, bulk consumables, job-card processing, stock movements, e-waste and monthly reporting.
+
+The Windows WPF application became the production V2 implementation. The move to CachyOS on the work laptop motivated a cross-platform Avalonia replacement rather than maintaining a Windows-only workflow. Shared Core logic is intended to preserve production behaviour across both front ends.
+
+## 2. Architecture
+
+|Project|Role|Status|
+|---|---|---|
+|NbnStock.Core|Shared business rules, SQLite, PDF and email processing|Existing; audit required|
+|NbnStock.Windows|WPF production UI|Retain until replacement validated|
+|NbnStock.Desktop|Avalonia cross-platform UI|Partial migration|
+
+Repository: [https://github.com/wetpretzel2/NbnStockSuite.git](https://github.com/wetpretzel2/NbnStockSuite.git)
+
+Known branches: `master`, `V2-debug-`, `feature/avalonia-port`. The exact local branch state and divergence must be verified in Rider. Technology: .NET 10, SQLite/raw SQL, PdfPig, MailKit, Avalonia Fluent theme and DataGrid. Windows includes MSAL and ProtectedData dependencies.
+
+## 3. Historical milestones
+
+The following commit summaries were observed in remote repository history. They describe recorded changes, not independently tested behaviour.
+
+|Date (2026)|Commit|Recorded change|
+|---|---|---|
+|May 27|—|PDF content-order extraction, serial normalisation, same/next-line parsing|
+|May 29|ef9e741|Strict inventory matching and Flexi Tin handling|
+|May 29|618141c|Automatic ODU mounting bracket consumption; IDU serial handling change requiring verification|
+|June 5|3c06cd0|No-op job-card handling|
+|June 5|d73107e|EmailHookService and JobCardProcessor changes|
+|June 5|4d5726b|SQLite job-card processor refactor|
+|June 5|91060a6|Live on-hand serial counts in inventory/export|
+|June 6|32bba1e|Prevent aggregate quantity updates for serialised bulk receive|
+|June 13|ca2f4ad|Wall plate detection from technician comments|
+|June 21|39e3632|Ground-mount TODO|
+|June 21|30c3e3c|Serialised consumption quantity drift fix|
+
+The production work established important distinctions between serialised equipment and quantity-based consumables. The Avalonia port must carry these fixes forward rather than reintroducing earlier stock-count errors.
+
+## 4. Current Avalonia position
+
+|Workflow|Observed state|Remaining work|
+|---|---|---|
+|Application shell|Navigation and status binding present|Navigation lifecycle and error handling audit|
+|Inventory|View and service-backed list present|Verify counts, sorting, refresh and exports|
+|Receive|Staged batch UI and validation present|Transaction and regression testing|
+|Consume|Navigation and view mapping present|Inspect implementation and verify parity|
+|Bulk receive/consume|Buttons visible, unbound|Implement and test|
+|User items|Button visible, unbound|Implement and test|
+|Reports|Button visible, unbound|Implement monthly CSV and parity|
+|E-waste|Production scope|Verify and port|
+|Settings|Button visible, unbound|Implement configuration and provider settings|
+|Email|Existing processing infrastructure|Gmail provider, retain Graph; verify end-to-end|
+
+Observed remote dependencies: Avalonia 12.1.0; MailKit 4.16.0; Microsoft.Data.Sqlite 10.0.4; PdfPig 0.1.14. Verify locally before updating anything.
+
+## 5. Roadmap
+
+### Phase 0 — Documentation and baseline
+
+- [ ] Document current architecture, workflows, schema and development setup in Obsidian.
+- [ ] Inspect local and remote branch divergence and uncommitted work.
+- [ ] Build Core and Desktop on CachyOS; establish actual build/test baseline.
+- [ ] Create a safe test database and representative anonymised job-card fixtures.
+
+**Exit:** reproducible baseline and agreed migration checklist.
+
+### Phase 1 — Production correctness
+
+- [ ] Reconcile production fixes with the Avalonia branch.
+- [ ] Verify serialised on-hand counts and nonserialised quantity updates.
+- [ ] Test duplicate receive, missing serial consume, batch failure and repeat job processing.
+- [ ] Verify wall plate, ODU bracket, IDU and Flexi Tin parsing rules.
+- [ ] Implement ground-mount Flexi Tin exclusion after confirming exact business rule.
+
+**Exit:** shared Core regression tests protect production behaviour.
+
+### Phase 2 — Gmail/Google Workspace integration
+
+Scott moved business email from Microsoft 365 to Google Workspace. Add Gmail support while retaining Microsoft Graph for legacy use.
+
+- [ ] Audit existing email and job-card pipeline.
+- [ ] Define provider interface and confirm OAuth/authentication approach.
+- [ ] Implement Gmail retrieval, attachment handling, retries and duplicate protection.
+- [ ] Keep manual processing available offline and store credentials securely.
+
+**Exit:** both providers can feed the same verified processing pipeline without duplicate stock movements.
+
+### Phase 3 — Avalonia core workflows
+
+- [ ] Complete inventory presentation, refresh and accurate counts.
+- [ ] Complete receive and consume workflows with validation and clear errors.
+- [ ] Verify atomic batch writes and navigation state handling.
+- [ ] Compare results against WPF using identical disposable data.
+
+**Exit:** daily stock operations reach production parity.
+
+### Phase 4 — Full workflow parity
+
+- [ ] Bulk receive and consume.
+- [ ] User-defined items.
+- [ ] E-waste handling.
+- [ ] Monthly reports and CSV exports.
+- [ ] Settings and email configuration.
+- [ ] End-to-end job-card processing and recovery.
+
+**Exit:** all required WPF workflows are available in Avalonia.
+
+### Phase 5 — Release and migration
+
+- [ ] Validate database compatibility and migration procedures.
+- [ ] Test backup, restore, interrupted writes and offline operation.
+- [ ] Package Linux and Windows builds and test on target machines.
+- [ ] Trial with copied production data, then controlled live usage.
+- [ ] Maintain WPF rollback option until Avalonia proves reliable.
+- [ ] Document installation, updates and troubleshooting.
+
+**Exit:** Avalonia becomes the daily production application only after acceptance testing.
+
+## 6. Acceptance criteria
+
+- Offline manual stock operations work without authentication or network connectivity.
+- Serialised counts match actual on-hand units; bulk quantities remain accurate.
+- Repeated job cards do not cause duplicate consumption.
+- Failed batches do not silently corrupt inventory.
+- Reports and exports reconcile with inventory records.
+- Gmail and Graph integrations preserve the same business rules.
+- Linux and Windows builds are reproducible; existing data can be backed up and restored.
+
+## 7. Decisions and risks
+
+- Preserve offline-first SQLite and shared Core architecture. Avoid unnecessary rewrites.
+- Batch transaction semantics need inspection; partial writes are a potential risk, not a confirmed defect.
+- Navigation currently appears to recreate page view models; verify whether pending input can be lost.
+- Confirm IDU handling and ground-mount rules against actual field requirements.
+- Gmail authentication design, dependency injection changes, packaging format and any macOS support remain decisions for Scott, not committed requirements.
+- No reliable release date can be set before the baseline audit.
+
+## 8. Long-term destination
+
+A dependable cross-platform stock management application running natively on the work laptop, with shared business logic, accurate inventory, automated job-card processing through supported email providers, reliable reporting and documented recovery procedures. Windows support remains useful, but the daily workflow should no longer depend on Windows.
+
+## 9. Verification limits
+
+This roadmap is reconstructed from the earlier project discussion and remote repository inspection. It is not a full source audit. No local build, runtime test, database test or complete branch comparison was performed. The exact solution location, current branch head, Consume implementation and transaction behaviour require local verification. Phase ordering preserves the previously agreed documentation → Gmail provider → continued Avalonia direction, with a correctness audit inserted before implementation
