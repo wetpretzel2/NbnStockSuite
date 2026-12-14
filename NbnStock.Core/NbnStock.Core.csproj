@@ -7,6 +7,10 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="NbnStock.RegressionTests"/>
+    </ItemGroup>
+
+    <ItemGroup>
         <PackageReference Include="MailKit" Version="4.16.0"/>
         <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.4"/>
         <PackageReference Include="PdfPig" Version="0.1.14"/>

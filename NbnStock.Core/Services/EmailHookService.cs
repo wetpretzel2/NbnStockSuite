@@ -112,10 +112,8 @@ public class EmailHookService
                         throw new InvalidOperationException(
                             $"Completed Jobs email contains no PDF attachments. Subject: {message.Subject}");
 
-                    foreach (var pdfPath in savedFiles) await processPdfAsync(pdfPath);
-
-                    // Mark as read only after all PDFs on this email have processed successfully.
-                    await inbox.AddFlagsAsync(uid, MessageFlags.Seen, true);
+                    await ProcessAttachmentsAndAcknowledgeAsync(savedFiles, processPdfAsync,
+                        () => inbox.AddFlagsAsync(uid, MessageFlags.Seen, true));
                     processedCount += savedFiles.Count;
                 }
                 catch (Exception ex)
@@ -131,6 +129,15 @@ public class EmailHookService
         }
 
         return (processedCount, errorCount);
+    }
+
+    internal static async Task ProcessAttachmentsAndAcknowledgeAsync(
+        IEnumerable<string> files, Func<string, Task> processPdfAsync, Func<Task> acknowledgeAsync)
+    {
+        foreach (var file in files)
+            await processPdfAsync(file);
+
+        await acknowledgeAsync();
     }
 
     private static void LogSyncError(string uid, IReadOnlyCollection<string> savedFiles, Exception exception)

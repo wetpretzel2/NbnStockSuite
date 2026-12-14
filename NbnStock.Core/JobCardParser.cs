@@ -1,10 +1,12 @@
-﻿namespace NbnStock.Core.Services;
+﻿using System.Text.RegularExpressions;
+
+namespace NbnStock.Core.Services;
 
 public class JobCardParser
 {
     public ParsedJobData ParseJobCard(string pdfText)
     {
-        var jobData = new ParsedJobData();
+        var jobData = new ParsedJobData { WorkOrderId = ExtractWorkOrderId(pdfText) };
 
         // 1. Determine Job Type
         var jobType = ExtractValue(pdfText, "Job Type") ?? "Unknown";
@@ -67,6 +69,33 @@ public class JobCardParser
         }
 
         return jobData;
+    }
+
+    private static string? ExtractWorkOrderId(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        var labels = Regex.Matches(text, @"\bWork[ \t]+Order[ \t]+ID\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (labels.Count != 1)
+            return null;
+
+        var label = labels[0];
+        var remainder = text[(label.Index + label.Length)..].TrimStart(' ', '\t');
+        if (remainder.StartsWith(':'))
+            remainder = remainder[1..];
+
+        remainder = remainder.TrimStart();
+        var end = FindNextKnownLabelIndex(remainder, 0, requireFieldBoundaries: true);
+        var value = remainder[..(end < 0 ? remainder.Length : end)].TrimEnd();
+
+        // Treat the value as an opaque token. Reject unclear field separators without rewriting the ID.
+        return value.Length == 0 || value.StartsWith(':') ||
+               value.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) ||
+                                      character is ',' or '"')
+            ? null
+            : value;
     }
 
     private static bool IsServiceOrSwapJob(string? jobType)
@@ -175,7 +204,7 @@ public class JobCardParser
             return null;
 
         var valueEnd = FindNextKnownLabelIndex(cleanText, valueStart);
-        var rawValue = valueEnd > valueStart
+        var rawValue = valueEnd >= valueStart
             ? cleanText.Substring(valueStart, valueEnd - valueStart)
             : cleanText.Substring(valueStart);
 
@@ -192,7 +221,7 @@ public class JobCardParser
             .Replace("\r", "\n");
     }
 
-    private static int FindNextKnownLabelIndex(string text, int startIndex)
+    private static int FindNextKnownLabelIndex(string text, int startIndex, bool requireFieldBoundaries = false)
     {
         var knownLabels = new[]
         {
@@ -255,7 +284,18 @@ public class JobCardParser
 
         foreach (var label in knownLabels)
         {
-            var index = text.IndexOf(label, startIndex, StringComparison.OrdinalIgnoreCase);
+            int index;
+            if (requireFieldBoundaries)
+            {
+                var match = Regex.Match(text[startIndex..], $@"(?<!\S){Regex.Escape(label)}(?=\s|:|$)",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                index = match.Success ? startIndex + match.Index : -1;
+            }
+            else
+            {
+                index = text.IndexOf(label, startIndex, StringComparison.OrdinalIgnoreCase);
+            }
+
             if (index < 0)
                 continue;
 
@@ -269,6 +309,7 @@ public class JobCardParser
 
 public class ParsedJobData
 {
+    public string? WorkOrderId { get; set; }
     public string JobType { get; set; }
 
     // Installed Hardware

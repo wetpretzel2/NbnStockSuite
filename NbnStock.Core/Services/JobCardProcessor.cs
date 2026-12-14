@@ -1,4 +1,6 @@
-﻿using NbnStock.Core.Models;
+﻿using System.Security.Cryptography;
+using System.Text.Json;
+using NbnStock.Core.Models;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 using Microsoft.Data.Sqlite;
@@ -9,12 +11,10 @@ namespace NbnStock.Core.Services;
 public class JobCardProcessor
 {
     private readonly EmailHookService _emailService;
-    private readonly JobCardParser _parser;
 
     public JobCardProcessor(EmailConfig emailConfig)
     {
         _emailService = new EmailHookService(emailConfig);
-        _parser = new JobCardParser();
     }
 
     /// <summary>
@@ -28,23 +28,22 @@ public class JobCardProcessor
 
     private Task ProcessPdfAsync(string pdfPath)
     {
-        // 1. Extract the text using PdfPig
-        var fullText = ExtractTextFromPdf(pdfPath);
-
-        // 2. Parse the data
-        var jobData = _parser.ParseJobCard(fullText);
-
-        if (IsNoOpJobCard(jobData))
-            throw new InvalidOperationException(
-                $"Job card parsed but no stock or e-waste actions were detected. PDF: {Path.GetFileName(pdfPath)}");
-
-        // 3. Commit to the database
-        ApplyToDatabase(jobData);
-
-        // 4. Clean up the file only after the database update succeeds
+        ProcessJobCardText(ExtractTextFromPdf(pdfPath), DatabaseInitialiser.DatabasePath, Path.GetFileName(pdfPath));
         File.Delete(pdfPath);
-
         return Task.CompletedTask;
+    }
+
+    internal static void ProcessJobCardText(string text, string databasePath, string fileName)
+    {
+        var data = new JobCardParser().ParseJobCard(text);
+        if (IsNoOpJobCard(data))
+            throw new InvalidOperationException(
+                $"Job card parsed but no stock or e-waste actions were detected. PDF: {fileName}");
+
+        if (data.WorkOrderId is null)
+            throw new InvalidOperationException($"Job card has no valid, unambiguous Work Order ID. PDF: {fileName}");
+
+        ApplyToDatabase(data, databasePath);
     }
 
     private static bool IsNoOpJobCard(ParsedJobData data)
@@ -70,9 +69,9 @@ public class JobCardProcessor
         return text;
     }
 
-    private void ApplyToDatabase(ParsedJobData data)
+    private static void ApplyToDatabase(ParsedJobData data, string databasePath)
     {
-        var connectionString = $"Data Source={DatabaseInitialiser.DatabasePath}";
+        var connectionString = new SqliteConnectionStringBuilder { DataSource = databasePath }.ToString();
 
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
@@ -81,7 +80,8 @@ public class JobCardProcessor
 
         try
         {
-            ApplyToDatabase(data, connection, transaction);
+            if (RecordProcessedJob(data, connection, transaction))
+                ApplyToDatabase(data, connection, transaction);
             transaction.Commit();
         }
         catch
@@ -90,7 +90,46 @@ public class JobCardProcessor
             throw;
         }
     }
-    private void ApplyToDatabase(ParsedJobData data, SqliteConnection connection, SqliteTransaction transaction)
+    private static bool RecordProcessedJob(
+        ParsedJobData data, SqliteConnection connection, SqliteTransaction transaction)
+    {
+        // Keep this payload stable for existing records. Include only inputs to the stock writes.
+        var effects = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            data.InstalledOdu,
+            data.InstalledIdu,
+            data.RemovedOdu,
+            data.RemovedIdu,
+            data.WallPlatesConsumed,
+            data.WallPlateType,
+            data.MountsConsumed,
+            data.MountType
+        });
+        var fingerprint = Convert.ToHexString(SHA256.HashData(effects));
+
+        using var insert = new SqliteCommand("""
+            INSERT INTO ProcessedJobs (WorkOrderId, ProcessedAtUtc, StockEffectsFingerprint)
+            VALUES ($id, $processedAt, $fingerprint)
+            ON CONFLICT (WorkOrderId) DO NOTHING;
+            """, connection, transaction);
+        insert.Parameters.AddWithValue("$id", data.WorkOrderId!);
+        insert.Parameters.AddWithValue("$processedAt", DateTime.UtcNow.ToString("o"));
+        insert.Parameters.AddWithValue("$fingerprint", fingerprint);
+        if (insert.ExecuteNonQuery() == 1)
+            return true;
+
+        using var existing = new SqliteCommand("""
+            SELECT StockEffectsFingerprint FROM ProcessedJobs WHERE WorkOrderId = $id;
+            """, connection, transaction);
+        existing.Parameters.AddWithValue("$id", data.WorkOrderId!);
+        if (!string.Equals(existing.ExecuteScalar() as string, fingerprint, StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"Work Order ID {data.WorkOrderId} was already processed with different stock effects. Reconcile the correction before retrying.");
+
+        return false;
+    }
+
+    private static void ApplyToDatabase(ParsedJobData data, SqliteConnection connection, SqliteTransaction transaction)
     {
         if (data.WallPlatesConsumed > 0 && !string.IsNullOrEmpty(data.WallPlateType))
         {

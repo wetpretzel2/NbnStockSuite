@@ -78,6 +78,14 @@ Observed remote dependencies: Avalonia 12.1.0; MailKit 4.16.0; Microsoft.Data.Sq
 
 **Exit:** shared Core regression tests protect production behaviour.
 
+#### Confirmed job-card replay rules
+
+- Scott confirmed that one Work Order ID cannot have multiple separate stock-consuming appointments. Work Order ID is the sole job identity across mailbox providers, resends and renamed attachments.
+- An initial Non-Standard Installation (NSI) assessment can close without allocating stock, and the completed installation can use the same Work Order ID. No-effect assessments follow the existing no-op error path and create no processed-job record, including on repeat delivery.
+- Record the Work Order ID only within the successful transaction that applies stock effects. The completed NSI installation consumes stock once. A replay with identical stock effects succeeds without another stock write. A card with changed stock effects is held for manual reconciliation.
+- Validate Work Order ID formatting and field boundaries against anonymised real NBN job-card PDFs before deployment. The parser preserves ID characters and uses structural checks for missing, malformed and ambiguous values. The synthetic fixtures do not establish an NBN identifier format.
+- Existing inventory records cannot reliably backfill job identities. Agree on a historical mailbox cutover before enabling sync over older cards. Every client running email sync against the same database needs the replay guard.
+
 ### Phase 2 — Gmail/Google Workspace integration
 
 Scott moved business email from Microsoft 365 to Google Workspace. Add Gmail support while retaining Microsoft Graph for legacy use.

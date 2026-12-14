@@ -13,7 +13,12 @@ public static class DatabaseInitialiser
         var databaseFilePath = Path.Combine(appFolderPath, "NbnStock.db");
         DatabasePath = databaseFilePath;
 
-        if (!Directory.Exists(appFolderPath)) Directory.CreateDirectory(appFolderPath);
+        InitialiseDatabase(databaseFilePath);
+    }
+
+    internal static void InitialiseDatabase(string databaseFilePath)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(databaseFilePath)!);
 
         var connectionString = $"Data Source={databaseFilePath}";
         using (var connection = new SqliteConnection(connectionString))
@@ -54,6 +59,16 @@ public static class DatabaseInitialiser
             }
 
             using (var command = new SqliteCommand(createSerialisedUnitsTableSql, connection))
+            {
+                command.ExecuteNonQuery();
+            }
+
+            using (var command = new SqliteCommand("""
+                CREATE TABLE IF NOT EXISTS ProcessedJobs (
+                    WorkOrderId TEXT NOT NULL PRIMARY KEY,
+                    ProcessedAtUtc TEXT NOT NULL,
+                    StockEffectsFingerprint TEXT NOT NULL);
+                """, connection))
             {
                 command.ExecuteNonQuery();
             }
