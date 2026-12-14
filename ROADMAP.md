@@ -2,6 +2,8 @@
 
 **Planning baseline:** 12 December 2026
 
+Sections 1–4 describe the original planning snapshot. See Section 9 and [HANDOVER.md](HANDOVER.md) for current local verification.
+
 ## 1. Purpose and origin
 
 NbnStockSuite exists to manage NBN Fixed Wireless field inventory and reduce manual administration for a technician working in regional Queensland. It must remain useful without internet connectivity. Its scope includes serialised equipment, bulk consumables, job-card processing, stock movements, e-waste and monthly reporting.
@@ -40,7 +42,7 @@ The following commit summaries were observed in remote repository history. They 
 
 The production work established important distinctions between serialised equipment and quantity-based consumables. The Avalonia port must carry these fixes forward rather than reintroducing earlier stock-count errors.
 
-## 4. Current Avalonia position
+## 4. Avalonia position at the planning baseline
 
 |Workflow|Observed state|Remaining work|
 |---|---|---|
@@ -53,7 +55,7 @@ The production work established important distinctions between serialised equipm
 |Reports|Button visible, unbound|Implement monthly CSV and parity|
 |E-waste|Production scope|Verify and port|
 |Settings|Button visible, unbound|Implement configuration and provider settings|
-|Email|Existing processing infrastructure|Gmail provider, retain Graph; verify end-to-end|
+|Email|Existing processing infrastructure|Gmail provider, retain Microsoft 365 IMAP OAuth; verify end-to-end|
 
 Observed remote dependencies: Avalonia 12.1.0; MailKit 4.16.0; Microsoft.Data.Sqlite 10.0.4; PdfPig 0.1.14. Verify locally before updating anything.
 
@@ -63,8 +65,9 @@ Observed remote dependencies: Avalonia 12.1.0; MailKit 4.16.0; Microsoft.Data.Sq
 
 - [ ] Document current architecture, workflows, schema and development setup in Obsidian.
 - [ ] Inspect local and remote branch divergence and uncommitted work.
-- [ ] Build Core and Desktop on CachyOS; establish actual build/test baseline.
-- [ ] Create a safe test database and representative anonymised job-card fixtures.
+- [x] Build Core and Desktop on CachyOS and establish the regression baseline.
+- [x] Isolate regression cases in disposable SQLite databases.
+- [ ] Verify PdfPig extraction with representative anonymised NBN job-card PDFs before deployment.
 
 **Exit:** reproducible baseline and agreed migration checklist.
 
@@ -88,12 +91,18 @@ Observed remote dependencies: Avalonia 12.1.0; MailKit 4.16.0; Microsoft.Data.Sq
 
 ### Phase 2 — Gmail/Google Workspace integration
 
-Scott moved business email from Microsoft 365 to Google Workspace. Add Gmail support while retaining Microsoft Graph for legacy use.
+Scott moved business email from Microsoft 365 to Google Workspace. Add Gmail support while retaining Microsoft 365 through MailKit IMAP with OAuth 2.0.
 
-- [ ] Audit existing email and job-card pipeline.
-- [ ] Define provider interface and confirm OAuth/authentication approach.
+- [x] Audit existing email and job-card pipeline.
+- [x] Define the shared mailbox interface and extract the MailKit adapter (Task 03, see HANDOVER.md).
+- [x] Verify cancellation, failure diagnostics, session ownership and Task 02 fingerprint compatibility offline.
+- [ ] Before production deployment, enforce and test per-attachment size, attachment count and total memory limits, including MIME retrieval and decoding (M3).
+- [ ] Validate live Microsoft 365 OAuth and custom IMAP authentication, retrieval and read flags in controlled mailboxes.
+- [ ] Next up is **Task 04 — Google Workspace authentication and retrieval design**. Confirm the retrieval method, OAuth flow, scopes and credential storage with Scott.
 - [ ] Implement Gmail retrieval, attachment handling, retries and duplicate protection.
 - [ ] Keep manual processing available offline and store credentials securely.
+
+Cancellation before acknowledgement leaves the message unacknowledged. Provider cancellation propagates. A successful final acknowledgement may complete the sync even when cancellation races it. If the server outcome is uncertain, the Work Order ledger protects a subsequent replay.
 
 **Exit:** both providers can feed the same verified processing pipeline without duplicate stock movements.
 
@@ -135,13 +144,13 @@ Scott moved business email from Microsoft 365 to Google Workspace. Add Gmail sup
 - Repeated job cards do not cause duplicate consumption.
 - Failed batches do not silently corrupt inventory.
 - Reports and exports reconcile with inventory records.
-- Gmail and Graph integrations preserve the same business rules.
+- Gmail and Microsoft 365 IMAP OAuth integrations preserve the same business rules.
 - Linux and Windows builds are reproducible; existing data can be backed up and restored.
 
 ## 7. Decisions and risks
 
 - Preserve offline-first SQLite and shared Core architecture. Avoid unnecessary rewrites.
-- Batch transaction semantics need inspection; partial writes are a potential risk, not a confirmed defect.
+- Manual batch transaction boundaries still need inspection. Job-card stock effects and the ledger commit together per card.
 - Navigation currently appears to recreate page view models; verify whether pending input can be lost.
 - Confirm IDU handling and ground-mount rules against actual field requirements.
 - Gmail authentication design, dependency injection changes, packaging format and any macOS support remain decisions for Scott, not committed requirements.
@@ -151,6 +160,10 @@ Scott moved business email from Microsoft 365 to Google Workspace. Add Gmail sup
 
 A dependable cross-platform stock management application running natively on the work laptop, with shared business logic, accurate inventory, automated job-card processing through supported email providers, reliable reporting and documented recovery procedures. Windows support remains useful, but the daily workflow should no longer depend on Windows.
 
-## 9. Verification limits
+## 9. Verification history
 
-This roadmap is reconstructed from the earlier project discussion and remote repository inspection. It is not a full source audit. No local build, runtime test, database test or complete branch comparison was performed. The exact solution location, current branch head, Consume implementation and transaction behaviour require local verification. Phase ordering preserves the previously agreed documentation → Gmail provider → continued Avalonia direction, with a correctness audit inserted before implementation
+The 12 December planning baseline came from prior discussion and remote inspection. Local builds and database tests had yet to run then.
+
+On 14 December 2026, Task 03 — Shared job-card mailbox abstraction and its review corrections were completed and approved on `feature/avalonia-port`, based on Task 02 commit `6815808`. Independent Debug builds produced zero errors, with 25 Core warnings, one Desktop warning and no RegressionTests warnings. The offline harness passed 34/34 cases in Debug and 34/34 in Release. `git diff --check` passed. A deliberate missing retrieval token failed the corrected regression in an isolated copy.
+
+Production verification still requires attachment limits, anonymised real PDFs, Windows WPF compilation and runtime testing, live Microsoft 365 and custom IMAP checks, and an agreed historical mailbox cutover. See [HANDOVER.md](HANDOVER.md) for the latest checkpoint.

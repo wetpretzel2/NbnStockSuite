@@ -1,4 +1,6 @@
+## Session handover
 
+Read HANDOVER.md and ROADMAP.md at the start of every session. Verify the branch, HEAD and working tree before relying on the recorded checkpoint. Update HANDOVER.md at each completed development checkpoint with changes, decisions, verification results, remaining risks and the next task. Distinguish uncommitted work from committed checkpoints.
 
 ## Mission
 
@@ -8,7 +10,7 @@ Repository: [https://github.com/wetpretzel2/NbnStockSuite.git](https://github.co
 
 ## Environment and architecture
 
-- Development machine: ASUS Zephyrus G14, CachyOS Linux, JetBrains Rider, .NET 10.
+- Development machine: CachyOS Linux desktop, JetBrains Rider, .NET 10.
 - `NbnStock.Core`: shared business logic, SQLite repositories, PDF parsing and email processing.
 - `NbnStock.Windows`: existing WPF production application; preserve compatibility.
 - `NbnStock.Desktop`: Avalonia cross-platform replacement, currently on `feature/avalonia-port`.
@@ -44,13 +46,13 @@ MainWindow currently has Inventory, Receive, Consume and Refresh commands. Bulk 
 
 ## Email integration
 
-Add a Google Workspace/Gmail provider while retaining Microsoft Graph for legacy use. Inspect existing EmailHookService and JobCardProcessor before designing provider boundaries. Keep authentication and message retrieval separate from PDF parsing and stock processing. Preserve duplicate-job prevention, retry safety and offline manual operation. Never commit credentials or tokens. Confirm authentication approach and scopes with Scott before implementing them.
+Add a Google Workspace/Gmail provider while retaining Microsoft 365 through MailKit IMAP with OAuth 2.0. Inspect existing EmailHookService and JobCardProcessor before designing provider boundaries. Keep authentication and message retrieval separate from PDF parsing and stock processing. Preserve duplicate-job prevention, retry safety and offline manual operation. Never commit credentials or tokens. Confirm authentication approach and scopes with Scott before implementing them.
 
 ## Implementation sequence
 
 1. Baseline audit and documentation in Obsidian-compatible Markdown.
 2. Bring across missing production fixes and add regression coverage.
-3. Implement or complete Gmail provider alongside Graph, consistent with the existing roadmap.
+3. Implement or complete Gmail provider alongside Microsoft 365 IMAP OAuth, consistent with the existing roadmap.
 4. Continue Avalonia inventory, receive and consume parity.
 5. Complete bulk operations, user items, reports, e-waste and settings.
 6. Validate end-to-end email/job-card processing, database compatibility, backup/restore and error recovery.

@@ -11,25 +11,29 @@ namespace NbnStock.Core.Services;
 public class JobCardProcessor
 {
     private readonly EmailHookService _emailService;
+    private readonly Func<string, string> _extractText;
+    private readonly string? _databasePath;
 
-    public JobCardProcessor(EmailConfig emailConfig)
+    public JobCardProcessor(EmailConfig emailConfig) : this(new EmailHookService(emailConfig)) { }
+
+    public JobCardProcessor(EmailHookService emailService) : this(emailService, ExtractTextFromPdf, null) { }
+
+    internal JobCardProcessor(EmailHookService emailService, Func<string, string> extractText, string? databasePath)
     {
-        _emailService = new EmailHookService(emailConfig);
+        _emailService = emailService;
+        _extractText = extractText;
+        _databasePath = databasePath;
     }
 
-    /// <summary>
-    ///     Runs the full automation pipeline: downloads each unread job card, parses it,
-    ///     updates the database, and only reports success after the database update succeeds.
-    /// </summary>
-    public async Task<(int Processed, int Errors)> RunSyncAsync()
-    {
-        return await _emailService.ProcessUnreadJobCardsAsync(ProcessPdfAsync);
-    }
+    public Task<(int Processed, int Errors)> RunSyncAsync() => RunSyncAsync(CancellationToken.None);
+
+    public Task<(int Processed, int Errors)> RunSyncAsync(CancellationToken cancellationToken) =>
+        _emailService.ProcessUnreadJobCardsAsync(ProcessPdfAsync, cancellationToken: cancellationToken);
 
     private Task ProcessPdfAsync(string pdfPath)
     {
-        ProcessJobCardText(ExtractTextFromPdf(pdfPath), DatabaseInitialiser.DatabasePath, Path.GetFileName(pdfPath));
-        File.Delete(pdfPath);
+        ProcessJobCardText(_extractText(pdfPath), _databasePath ?? DatabaseInitialiser.DatabasePath,
+            Path.GetFileName(pdfPath));
         return Task.CompletedTask;
     }
 
@@ -56,7 +60,7 @@ public class JobCardProcessor
                && data.MountsConsumed <= 0;
     }
 
-    private string ExtractTextFromPdf(string filePath)
+    private static string ExtractTextFromPdf(string filePath)
     {
         var text = string.Empty;
         using (var document = PdfDocument.Open(filePath))

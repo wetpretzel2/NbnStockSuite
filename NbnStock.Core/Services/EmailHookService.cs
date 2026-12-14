@@ -1,8 +1,4 @@
-﻿using MailKit;
-using MailKit.Net.Imap;
-using MailKit.Search;
-using MailKit.Security;
-using MimeKit;
+using NbnStock.Core.Models;
 
 namespace NbnStock.Core.Services;
 
@@ -31,130 +27,153 @@ public class EmailConfig
 
 public class EmailHookService
 {
-    private readonly EmailConfig _config;
-    private readonly string _downloadDirectory;
+    private readonly Func<string?, IJobCardMailbox> _openMailbox;
+    private readonly Action<string, Exception>? _logError;
 
     public EmailHookService(EmailConfig config)
     {
-        _config = config;
-
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _downloadDirectory = Path.Combine(appData, "NbnStockSuite", "PendingJobCards");
-
-        if (!Directory.Exists(_downloadDirectory)) Directory.CreateDirectory(_downloadDirectory);
+        _openMailbox = token => new MailKitJobCardMailbox(config, token);
     }
 
-    public async Task<(int Processed, int Errors)> ProcessUnreadJobCardsAsync(
-        Func<string, Task> processPdfAsync,
-        string freshAccessToken = null)
+    public EmailHookService(Func<IJobCardMailbox> mailboxFactory, Action<string, Exception>? logError = null)
     {
-        var processedCount = 0;
-        var errorCount = 0;
+        _openMailbox = _ => mailboxFactory();
+        _logError = logError;
+    }
 
-        using (var client = new ImapClient())
+    /// <summary>
+    /// Cancellation before acknowledgement skips it. Provider cancellation propagates.
+    /// A successful final acknowledgement completes the sync even if cancellation races it.
+    /// If the server outcome is unknown, replay is guarded by the Work Order ledger.
+    /// </summary>
+    public async Task<(int Processed, int Errors)> ProcessUnreadJobCardsAsync(
+        Func<string, Task> processPdfAsync, string? freshAccessToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var mailbox = _openMailbox(freshAccessToken);
+        var completed = false;
+        try
         {
-            // Connect to the specified IMAP server
-            await client.ConnectAsync(_config.ImapServer, _config.Port, _config.UseSsl);
-
-            // Determine authentication method based on the selected provider
-            if (_config.ProviderType == EmailProvider.Microsoft365 ||
-                _config.ProviderType == EmailProvider.GoogleWorkspace)
+            var result = await ProcessMessagesAsync(mailbox, processPdfAsync, cancellationToken);
+            completed = true;
+            return result;
+        }
+        finally
+        {
+            try
             {
-                // Prioritize the fresh token passed from the UI over the saved config
-                var tokenToUse = !string.IsNullOrEmpty(freshAccessToken) ? freshAccessToken : _config.AccessToken;
-
-                if (string.IsNullOrEmpty(tokenToUse))
-                    throw new Exception("OAuth Access Token is missing or expired. Please sign in via Settings.");
-
-                // Authenticate securely using the valid token
-                var oauth2 = new SaslMechanismOAuth2(_config.Username, tokenToUse);
-                await client.AuthenticateAsync(oauth2);
+                await mailbox.DisposeAsync();
             }
-            else
+            catch (Exception disposalError) when (!completed)
             {
-                // Legacy Basic Authentication (App Passwords)
-                await client.AuthenticateAsync(_config.Username, _config.Password);
+                // Leave the original exception (including cancellation) in flight.
+                ReportError("Mailbox disposal", disposalError);
             }
+        }
+    }
 
-            var inbox = client.Inbox;
-            await inbox.OpenAsync(FolderAccess.ReadWrite);
-
-            // Search for unread emails with "Completed Jobs" in the subject
-            var query = SearchQuery.NotSeen.And(SearchQuery.SubjectContains("Completed Jobs"));
-            var uids = await inbox.SearchAsync(query);
-
-            foreach (var uid in uids)
+    private async Task<(int Processed, int Errors)> ProcessMessagesAsync(IJobCardMailbox mailbox,
+        Func<string, Task> processPdfAsync, CancellationToken cancellationToken)
+    {
+        var processed = 0;
+        var errors = 0;
+        var ids = await mailbox.GetUnreadJobCardIdsAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        foreach (var id in ids)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var messageContext = $"Message ID: {id}";
+            var context = messageContext;
+            try
             {
-                var savedFiles = new List<string>();
-
-                try
+                var attachments = await mailbox.GetAttachmentsAsync(id, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                var count = 0;
+                foreach (var attachment in attachments)
                 {
-                    var message = await inbox.GetMessageAsync(uid);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!JobCardAttachment.IsPdf(attachment.FileName, attachment.MediaType))
+                        continue;
 
-                    foreach (var attachment in message.Attachments)
-                    {
-                        // Ensure it is a valid PDF attachment
-                        if (attachment is not MimePart part ||
-                            !part.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        var filePath = Path.Combine(_downloadDirectory, part.FileName);
-
-                        using (var stream = File.Create(filePath))
-                        {
-                            part.Content?.DecodeTo(stream);
-                        }
-
-                        savedFiles.Add(filePath);
-                    }
-
-                    if (savedFiles.Count == 0)
-                        throw new InvalidOperationException(
-                            $"Completed Jobs email contains no PDF attachments. Subject: {message.Subject}");
-
-                    await ProcessAttachmentsAndAcknowledgeAsync(savedFiles, processPdfAsync,
-                        () => inbox.AddFlagsAsync(uid, MessageFlags.Seen, true));
-                    processedCount += savedFiles.Count;
+                    context = $"{messageContext}, PDF attachment #{count + 1}";
+                    await ProcessTemporaryPdfAsync(attachment.Content, processPdfAsync, context, cancellationToken);
+                    count++;
+                    context = messageContext;
                 }
-                catch (Exception ex)
-                {
-                    errorCount++;
-                    LogSyncError(uid.ToString(), savedFiles, ex);
 
-                    // Do not mark this email as read. Leaving it unread preserves the retry path.
-                }
+                if (count == 0)
+                    throw new InvalidDataException("Completed Jobs email contains no PDF attachments.");
+
+                cancellationToken.ThrowIfCancellationRequested();
+                await mailbox.MarkAsReadAsync(id, cancellationToken);
+                processed += count;
             }
-
-            await client.DisconnectAsync(true);
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                errors++;
+                ReportError(context, ex);
+            }
         }
 
-        return (processedCount, errorCount);
+        return (processed, errors);
     }
 
-    internal static async Task ProcessAttachmentsAndAcknowledgeAsync(
-        IEnumerable<string> files, Func<string, Task> processPdfAsync, Func<Task> acknowledgeAsync)
+    private async Task ProcessTemporaryPdfAsync(byte[] content, Func<string, Task> processPdfAsync,
+        string context, CancellationToken cancellationToken)
     {
-        foreach (var file in files)
-            await processPdfAsync(file);
-
-        await acknowledgeAsync();
+        var directory = Directory.CreateTempSubdirectory("nbn-job-");
+        var completed = false;
+        try
+        {
+            var path = Path.Combine(directory.FullName, "card.pdf");
+            await File.WriteAllBytesAsync(path, content, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            await processPdfAsync(path);
+            completed = true;
+        }
+        finally
+        {
+            try
+            {
+                directory.Delete(recursive: true);
+            }
+            catch (Exception cleanupError) when (!completed)
+            {
+                ReportError($"{context}, temporary directory cleanup", cleanupError);
+            }
+        }
     }
 
-    private static void LogSyncError(string uid, IReadOnlyCollection<string> savedFiles, Exception exception)
+    private void ReportError(string context, Exception error) => SyncDiagnostics.Report(context, error, _logError);
+}
+
+internal static class SyncDiagnostics
+{
+    internal static void Report(string context, Exception error, Action<string, Exception>? logger = null)
     {
-        var errorFolder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "NbnStockSuite",
-            "JobCardErrors");
+        try
+        {
+            (logger ?? LogSyncError)(context, error);
+        }
+        catch (Exception loggingError)
+        {
+            // Keep both failures observable even when the log directory is unavailable.
+            try { System.Diagnostics.Trace.TraceError("{0}: {1}\nLogging failed: {2}", context, error, loggingError); }
+            catch (Exception) { /* A failing trace listener must not interrupt sync. */ }
+            try { Console.Error.WriteLine($"{context}: {error}\nLogging failed: {loggingError}"); }
+            catch (Exception) { /* Standard error may also be unavailable. */ }
+        }
+    }
 
-        Directory.CreateDirectory(errorFolder);
-
-        var errorFile = Path.Combine(errorFolder, "sync-errors.txt");
-        var files = savedFiles.Count == 0 ? "No files saved" : string.Join(", ", savedFiles);
-
-        File.AppendAllText(errorFile,
-            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Email UID: {uid}{Environment.NewLine}" +
-            $"Saved PDFs: {files}{Environment.NewLine}" +
+    private static void LogSyncError(string context, Exception exception)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NbnStockSuite", "JobCardErrors");
+        Directory.CreateDirectory(folder);
+        File.AppendAllText(Path.Combine(folder, "sync-errors.txt"),
+            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {context}{Environment.NewLine}" +
             $"{exception}{Environment.NewLine}{Environment.NewLine}");
     }
 }
