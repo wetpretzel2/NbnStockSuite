@@ -7,5 +7,6 @@
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../NbnStock.Core/NbnStock.Core.csproj"/>
+        <ProjectReference Include="../NbnStock.Platform/NbnStock.Platform.csproj" />
     </ItemGroup>
 </Project>

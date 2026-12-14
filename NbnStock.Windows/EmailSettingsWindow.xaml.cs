@@ -17,9 +17,10 @@ public partial class EmailSettingsWindow : Window
     private const string TenantId = "common";
     private readonly string[] _scopes = new[] { "https://outlook.office.com/IMAP.AccessAsUser.All", "offline_access" };
     private readonly WindowsCredentialVault _vault = new();
-    private string _currentAccessToken = string.Empty;
 
     private IPublicClientApplication _pca;
+    private bool _recoveryRequired;
+    private bool _loadFailed;
 
     public EmailSettingsWindow()
     {
@@ -78,22 +79,43 @@ public partial class EmailSettingsWindow : Window
 
     private void LoadCurrentSettings()
     {
-        var config = ConfigManager.LoadEmailConfig(_vault);
+        EmailConfig? config;
+        try
+        {
+            config = ConfigManager.LoadEmailConfig(_vault);
+        }
+        catch (EmailSettingsException ex)
+        {
+            _recoveryRequired = true;
+            MessageBox.Show(ex.Message, "Email settings require recovery", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        catch (Exception)
+        {
+            _loadFailed = true;
+            MessageBox.Show("Could not read or migrate email settings. Check the file and folder permissions.",
+                "Email settings unavailable", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
         if (config != null)
         {
+            if (config.ProviderType == EmailProvider.GoogleWorkspace)
+            {
+                _loadFailed = true;
+                MessageBox.Show("Google account settings cannot be edited in this version.");
+                return;
+            }
             TxtServer.Text = config.ImapServer;
             TxtPort.Text = config.Port.ToString();
             ChkUseSsl.IsChecked = config.UseSsl;
             TxtEmail.Text = config.Username;
             TxtPassword.Password = config.Password;
-            _currentAccessToken = config.AccessToken;
 
             ComboProvider.SelectedIndex = config.ProviderType == EmailProvider.Microsoft365 ? 0 : 1;
-
-            if (config.ProviderType == EmailProvider.Microsoft365 && !string.IsNullOrEmpty(_currentAccessToken))
+            if (config.ProviderType == EmailProvider.Microsoft365)
             {
-                TxtTokenStatus.Text = "Token Loaded from Vault";
-                TxtTokenStatus.Foreground = new SolidColorBrush(Colors.Green);
+                TxtTokenStatus.Text = "Microsoft sign-in will be checked during sync.";
+                TxtTokenStatus.Foreground = Brushes.Gray;
             }
         }
     }
@@ -109,15 +131,14 @@ public partial class EmailSettingsWindow : Window
         {
             var result = await _pca.AcquireTokenInteractive(_scopes).ExecuteAsync();
 
-            _currentAccessToken = result.AccessToken;
             TxtEmail.Text = result.Account.Username;
 
             TxtTokenStatus.Text = "Successfully Authenticated!";
             TxtTokenStatus.Foreground = new SolidColorBrush(Colors.Green);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            MessageBox.Show($"Authentication failed: {ex.Message}", "Authentication Error", MessageBoxButton.OK,
+            MessageBox.Show("Microsoft sign-in failed. Check connectivity and try again.", "Authentication Error", MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
         finally
@@ -162,6 +183,11 @@ public partial class EmailSettingsWindow : Window
 
     private void BtnSave_Click(object sender, RoutedEventArgs e)
     {
+        if (_loadFailed || ComboProvider.SelectedIndex is not (0 or 1))
+        {
+            MessageBox.Show("Reopen email settings after resolving any read errors and select a provider.");
+            return;
+        }
         if (int.TryParse(TxtPort.Text, out var port))
         {
             var newConfig = new EmailConfig
@@ -172,15 +198,36 @@ public partial class EmailSettingsWindow : Window
                 UseSsl = ChkUseSsl.IsChecked ?? true,
                 Username = TxtEmail.Text.Trim(),
 
-                // THE FIX: If the password box is empty, give the Vault a dummy string so it doesn't crash
-                Password = string.IsNullOrWhiteSpace(TxtPassword.Password)
-                    ? "M365_OAUTH_TOKEN"
-                    : TxtPassword.Password.Trim(),
-
-                AccessToken = _currentAccessToken
+                Password = ComboProvider.SelectedIndex == 0 ? string.Empty : TxtPassword.Password
             };
 
-            ConfigManager.SaveEmailConfig(newConfig, _vault);
+            try
+            {
+                if (_recoveryRequired)
+                {
+                    if (newConfig.ProviderType == EmailProvider.CustomImap && newConfig.Password.Length == 0)
+                    {
+                        MessageBox.Show("Enter a replacement IMAP password before recovering these settings.");
+                        return;
+                    }
+                    if (MessageBox.Show("Replace the unreadable settings and discard the old protected password?",
+                            "Confirm email recovery", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                            MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                    ConfigManager.ReplaceUnreadableSettings(newConfig, _vault);
+                }
+                else ConfigManager.SaveEmailConfig(newConfig, _vault);
+            }
+            catch (EmailSettingsException ex)
+            {
+                MessageBox.Show(ex.Message, "Settings not saved", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            catch (Exception)
+            {
+                MessageBox.Show("Could not protect or save email settings. Check your profile and folder permissions.",
+                    "Settings not saved", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
             MessageBox.Show("Email settings saved securely.", "Settings Saved", MessageBoxButton.OK,
                 MessageBoxImage.Information);
             DialogResult = true;

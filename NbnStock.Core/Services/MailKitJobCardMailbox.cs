@@ -14,7 +14,8 @@ public sealed class MailKitJobCardMailbox(EmailConfig config, string? freshAcces
 
     public async Task<IReadOnlyList<string>> GetUnreadJobCardIdsAsync(CancellationToken cancellationToken = default)
     {
-        await _client.ConnectAsync(config.ImapServer, config.Port, config.UseSsl, cancellationToken);
+        var security = config.UseSsl ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
+        await _client.ConnectAsync(config.ImapServer, config.Port, security, cancellationToken);
         if (config.ProviderType is EmailProvider.Microsoft365 or EmailProvider.GoogleWorkspace)
         {
             var token = string.IsNullOrEmpty(freshAccessToken) ? config.AccessToken : freshAccessToken;

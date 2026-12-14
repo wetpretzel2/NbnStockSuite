@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using NbnStock.Core.Models;
 
 namespace NbnStock.Core.Services;
@@ -13,16 +14,15 @@ public class EmailConfig
 {
     // Connection Details
     public EmailProvider ProviderType { get; set; } = EmailProvider.CustomImap;
-    public string ImapServer { get; set; }
+    public string ImapServer { get; set; } = "";
     public int Port { get; set; }
     public bool UseSsl { get; set; }
-    public string Username { get; set; }
+    public string Username { get; set; } = "";
+    public string? AccountId { get; set; }
 
-    // Basic Auth (Encrypted by your Vault)
-    public string Password { get; set; }
-
-    // Modern Auth (OAuth 2.0)
-    public string AccessToken { get; set; }
+    [JsonIgnore] public string Password { get; set; } = "";
+    [JsonIgnore] public string AccessToken { get; set; } = "";
+    [JsonIgnore] public string RefreshToken { get; set; } = "";
 }
 
 public class EmailHookService

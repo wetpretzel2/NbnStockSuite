@@ -91,20 +91,39 @@ Observed remote dependencies: Avalonia 12.1.0; MailKit 4.16.0; Microsoft.Data.Sq
 
 ### Phase 2 — Gmail/Google Workspace integration
 
-Scott moved business email from Microsoft 365 to Google Workspace. Add Gmail support while retaining Microsoft 365 through MailKit IMAP with OAuth 2.0.
+Support Google Workspace and personal Gmail through the Gmail API with External OAuth. Limit the initial OAuth audience to Scott and selected NBN technicians. Keep the OAuth client configuration replaceable and preserve cross-platform authentication and secure credential storage. Retain Microsoft 365 through MailKit IMAP with OAuth 2.0 and custom IMAP password support.
 
 - [x] Audit existing email and job-card pipeline.
 - [x] Define the shared mailbox interface and extract the MailKit adapter (Task 03, see HANDOVER.md).
 - [x] Verify cancellation, failure diagnostics, session ownership and Task 02 fingerprint compatibility offline.
 - [ ] Before production deployment, enforce and test per-attachment size, attachment count and total memory limits, including MIME retrieval and decoding (M3).
 - [ ] Validate live Microsoft 365 OAuth and custom IMAP authentication, retrieval and read flags in controlled mailboxes.
-- [ ] Next up is **Task 04 — Google Workspace authentication and retrieval design**. Confirm the retrieval method, OAuth flow, scopes and credential storage with Scott.
+- [x] **Task 04A** — Architecture approved. Share desktop authorization code flow with PKCE and the system browser across WPF and Avalonia. Approved scopes are `openid`, `email` and `https://www.googleapis.com/auth/gmail.modify`. Use a stable Google subject for account identity. No central application server receives credentials, job cards or mailbox data.
+- [x] **Task 04B** — Secure settings and credential storage completed and approved after independent security review and corrections. Validated settings migrations remove legacy token fields from the active file. Failed validation leaves the original file for recovery. Preserve the WPF MSAL cache and custom IMAP vault. Windows uses current-user DPAPI. Linux requires /usr/bin/secret-tool from libsecret and a compatible Secret Service. Session-only storage requires explicit selection. macOS Keychain is future work.
+- [ ] Before **Task 04C**, review and redact raw exception logging in SyncDiagnostics and WPF before Google HTTP errors can reach files, traces or dialogs.
+- [ ] **Task 04C** — Next implementation task. Build the shared Google OAuth service with replaceable client configuration.
+- [ ] **Task 04D** — Gmail API mailbox adapter.
+- [ ] **Task 05** — WPF Gmail integration.
+- [ ] **Task 06** — Controlled provider validation.
 - [ ] Implement Gmail retrieval, attachment handling, retries and duplicate protection.
 - [ ] Keep manual processing available offline and store credentials securely.
 
 Cancellation before acknowledgement leaves the message unacknowledged. Provider cancellation propagates. A successful final acknowledgement may complete the sync even when cancellation races it. If the server outcome is uncertain, the Work Order ledger protects a subsequent replay.
 
-**Exit:** both providers can feed the same verified processing pipeline without duplicate stock movements.
+**Exit:** all providers can feed the same verified processing pipeline without duplicate stock movements.
+
+### Remaining Avalonia tasks
+
+- [ ] **Task 07A** — Avalonia inventory and manual stock correctness.
+- [ ] **Task 07B** — Bulk stock operations.
+- [ ] **Task 07C** — User-defined stock items.
+- [ ] **Task 07D** — E-waste.
+- [ ] **Task 07E** — Reports and exports.
+- [ ] **Task 07F** — Settings and authentication.
+- [ ] **Task 07G** — Email synchronisation.
+- [ ] **Task 07H** — Database backup and restore.
+- [ ] **Task 07I** — Packaging and release candidate validation.
+- [ ] **Task 08** — Future public release readiness and OAuth verification.
 
 ### Phase 3 — Avalonia core workflows
 
@@ -127,6 +146,10 @@ Cancellation before acknowledgement leaves the message unacknowledged. Provider 
 **Exit:** all required WPF workflows are available in Avalonia.
 
 ### Phase 5 — Release and migration
+
+The **14 December 2026** decision supersedes the public launch plan. Target a **31 December 2026 private Avalonia release candidate** for Scott and selected NBN technicians only. Keep SQLite local and manual stock operations independent of sign-in and connectivity. Do not add technician identity verification or a central licensing server.
+
+- [ ] Defer public distribution and public OAuth verification to **Task 08**.
 
 - [ ] Validate database compatibility and migration procedures.
 - [ ] Test backup, restore, interrupted writes and offline operation.
@@ -153,8 +176,18 @@ Cancellation before acknowledgement leaves the message unacknowledged. Provider 
 - Manual batch transaction boundaries still need inspection. Job-card stock effects and the ledger commit together per card.
 - Navigation currently appears to recreate page view models; verify whether pending input can be lost.
 - Confirm IDU handling and ground-mount rules against actual field requirements.
-- Gmail authentication design, dependency injection changes, packaging format and any macOS support remain decisions for Scott, not committed requirements.
-- No reliable release date can be set before the baseline audit.
+- Windows and Linux are primary targets. Validate DPAPI on Windows and Secret Service on KDE before release. Verify macOS Keychain separately when macOS support begins.
+- The private release candidate target leaves production acceptance and public distribution subject to separate review.
+
+### Credential storage and email release checks
+
+- IMAP requires TLS on connect or mandatory STARTTLS before authentication. Plaintext-only servers are unsupported.
+- Settings migration coordinates participating threads and processes through a persistent sibling lock file. Keep older nonparticipating writers closed. Restore invalid settings or explicitly replace unreadable credentials. Replacing a file does not securely erase previous data, clean backups or revoke grants.
+- Scope persistent and session credentials to provider, stable subject, client ID, purpose and deployment environment. Preserve exact well-formed UTF-8 (1–4,096 bytes, no NUL). Future authentication services must explicitly report oversized credentials without truncation or silent fallback. Unreleased development key names have changed.
+- [ ] Verify Windows current-user DPAPI, legacy Base64 passwords and MSAL cache, directory ownership, ACL inheritance, reparse points, separate profiles, concurrent replacement and failure recovery on native Windows.
+- [x] Run the [isolated Linux harness](NbnStock.RegressionTests/KEYRING.md) with GNOME Keyring.
+- [ ] Test KDE Secret Service separately, including actual prompt dismissal, locked storage, CLI output compatibility and packaging. Ambiguous matches must fail closed.
+- [ ] Before production, bind MSAL silent acquisition to the configured account, contain acquisition exceptions, distinguish cache corruption from transient failures, avoid unnecessary cache deletion and sanitise authentication diagnostics.
 
 ## 8. Long-term destination
 
@@ -167,3 +200,7 @@ The 12 December planning baseline came from prior discussion and remote inspecti
 On 14 December 2026, Task 03 — Shared job-card mailbox abstraction and its review corrections were completed and approved on `feature/avalonia-port`, based on Task 02 commit `6815808`. Independent Debug builds produced zero errors, with 25 Core warnings, one Desktop warning and no RegressionTests warnings. The offline harness passed 34/34 cases in Debug and 34/34 in Release. `git diff --check` passed. A deliberate missing retrieval token failed the corrected regression in an isolated copy.
 
 Production verification still requires attachment limits, anonymised real PDFs, Windows WPF compilation and runtime testing, live Microsoft 365 and custom IMAP checks, and an agreed historical mailbox cutover. See [HANDOVER.md](HANDOVER.md) for the latest checkpoint.
+
+The initial Task 04B implementation passed 52/52 offline cases in both Debug and Release. WPF cross-compiled on Linux. An isolated GNOME Keyring smoke test passed. Windows runtime, DPAPI permissions, KDE compatibility and controlled provider verification remain open. See [HANDOVER.md](HANDOVER.md) for migration details and verification limits.
+
+The approved Task 04B corrections passed 96/96 Linux offline cases in Debug and 96/96 in Release. The harness detected 9/9 mutation variants, including the copy-with-cleanup variant. The reproducible isolated GNOME Keyring integration passed. Core, Desktop, Platform and RegressionTests built in both configurations and WPF cross-compiled in both. These results do not establish native Windows or KDE compatibility. Task 04C has not started.

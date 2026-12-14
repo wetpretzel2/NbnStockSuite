@@ -204,7 +204,22 @@ public partial class MainWindow : Window
     private async void BtnSyncJobCards_Click(object sender, RoutedEventArgs e)
     {
         var vault = new WindowsCredentialVault();
-        var config = ConfigManager.LoadEmailConfig(vault);
+        EmailConfig? config;
+        try
+        {
+            config = ConfigManager.LoadEmailConfig(vault);
+        }
+        catch (EmailSettingsException ex)
+        {
+            MessageBox.Show(ex.Message, "Open email settings to recover", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        catch (Exception)
+        {
+            MessageBox.Show("Cannot read or migrate email settings. Check the file and folder permissions.",
+                "Email sync unavailable", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
 
         // 1. Validate if we have a basic setup at all
         if (config == null || string.IsNullOrEmpty(config.Username))

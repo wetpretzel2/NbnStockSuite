@@ -1,6 +1,7 @@
 <Solution>
     <Project Path="NbnStock.Core/NbnStock.Core.csproj" />
     <Project Path="NbnStock.Desktop/NbnStock.Desktop.csproj" />
+    <Project Path="NbnStock.Platform/NbnStock.Platform.csproj" />
     <Project Path="NbnStock.RegressionTests/NbnStock.RegressionTests.csproj" />
     <Project Path="NbnStock.Windows/NbnStock.Windows.csproj" />
 </Solution>

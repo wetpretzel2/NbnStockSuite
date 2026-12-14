@@ -46,7 +46,19 @@ MainWindow currently has Inventory, Receive, Consume and Refresh commands. Bulk 
 
 ## Email integration
 
-Add a Google Workspace/Gmail provider while retaining Microsoft 365 through MailKit IMAP with OAuth 2.0. Inspect existing EmailHookService and JobCardProcessor before designing provider boundaries. Keep authentication and message retrieval separate from PDF parsing and stock processing. Preserve duplicate-job prevention, retry safety and offline manual operation. Never commit credentials or tokens. Confirm authentication approach and scopes with Scott before implementing them.
+The 14 December 2026 decision supersedes earlier public release plans. Target a private Avalonia release candidate for Scott and selected NBN technicians on 31 December 2026. Defer public distribution and public OAuth verification to Task 08. Do not add technician identity verification or a central licensing server.
+
+Use the Gmail API with External OAuth for Google Workspace and personal Gmail accounts. Limit the initial OAuth audience to the private group and keep the OAuth client configuration replaceable. Preserve cross-platform authentication and secure credential storage. Retain Microsoft 365 through MailKit IMAP with OAuth 2.0 and custom IMAP password support.
+
+Keep authentication and message retrieval separate from PDF parsing and stock processing. Preserve duplicate-job prevention, retry safety and offline manual operation. Never commit credentials or tokens. Do not send credentials, job cards or mailbox data to a central application server.
+
+Task 04A approved a shared desktop authorization code flow with PKCE and the system browser. The approved scopes are `openid`, `email` and `https://www.googleapis.com/auth/gmail.modify`. Keep the Google client configuration replaceable without source edits. Use the stable Google subject as the account key.
+
+Keep platform adapters outside Core. Windows and Linux are primary targets. macOS Keychain support is future work. Keep runtime credentials out of settings and logs. Preserve the existing DPAPI-protected MSAL cache and custom IMAP vault compatibility. Never import legacy plaintext tokens. Require explicit session-only selection when persistent storage fails. Use disposable fixtures for migration and isolated keyrings for integration tests.
+
+Coordinate settings reads, migrations and writes with the per-file lock. Keep its empty .lock file in place. Validate before replacing settings and require explicit recovery for an unreadable IMAP password. Require TLS on connect or mandatory STARTTLS. Do not run older settings writers alongside the new ones.
+
+Keep credential keys isolated by provider, validated stable subject, OAuth client, purpose and environment. Use nonempty strict UTF-8 up to 4096 bytes without NUL. Run native Linux credential tests only through [the isolated keyring harness](NbnStock.RegressionTests/KEYRING.md). Never target an active desktop keyring. Review raw exception logging before adding Google HTTP errors.
 
 ## Implementation sequence
 

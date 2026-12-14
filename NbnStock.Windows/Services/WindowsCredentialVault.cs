@@ -10,22 +10,19 @@ public class WindowsCredentialVault : ICredentialVault
     {
         if (string.IsNullOrEmpty(plainText)) return plainText;
         var plainBytes = Encoding.UTF8.GetBytes(plainText);
-        var encryptedBytes = ProtectedData.Protect(plainBytes, null, DataProtectionScope.CurrentUser);
-        return Convert.ToBase64String(encryptedBytes);
+        try
+        {
+            return Convert.ToBase64String(ProtectedData.Protect(plainBytes, null, DataProtectionScope.CurrentUser));
+        }
+        finally { CryptographicOperations.ZeroMemory(plainBytes); }
     }
 
     public string Decrypt(string cipherText)
     {
         if (string.IsNullOrEmpty(cipherText)) return cipherText;
-        try
-        {
-            var encryptedBytes = Convert.FromBase64String(cipherText);
-            var plainBytes = ProtectedData.Unprotect(encryptedBytes, null, DataProtectionScope.CurrentUser);
-            return Encoding.UTF8.GetString(plainBytes);
-        }
-        catch (CryptographicException)
-        {
-            return string.Empty; // Fails safely if opened on another machine
-        }
+        var encryptedBytes = Convert.FromBase64String(cipherText);
+        var plainBytes = ProtectedData.Unprotect(encryptedBytes, null, DataProtectionScope.CurrentUser);
+        try { return Encoding.UTF8.GetString(plainBytes); }
+        finally { CryptographicOperations.ZeroMemory(plainBytes); }
     }
 }

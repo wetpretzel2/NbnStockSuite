@@ -4,6 +4,12 @@ using Microsoft.Data.Sqlite;
 using NbnStock.Core.Data;
 using NbnStock.Core.Services;
 
+if (args.Length > 0)
+{
+    await SecurityTests.RunChildAsync(args);
+    return;
+}
+
 await Run("Same hardware job twice", database =>
 {
     SeedOdu(database);
@@ -547,6 +553,9 @@ static async Task Sync(string database, FakeMailbox mailbox, int processed, int 
         throw new Exception($"Unexpected sync result {result}, acknowledgement or cleanup failure.",
             failures.FirstOrDefault());
 }
+
+await CredentialTests.RunAsync();
+await SecurityTests.RunAsync();
 
 static Task Run(string name, Action<string> test) => RunAsync(name, database =>
 {
