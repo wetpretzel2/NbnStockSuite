@@ -102,7 +102,11 @@ Support Google Workspace and personal Gmail through the Gmail API with External 
 - [x] **Task 04B** — Secure settings and credential storage completed and approved after independent security review and corrections. Validated settings migrations remove legacy token fields from the active file. Failed validation leaves the original file for recovery. Preserve the WPF MSAL cache and custom IMAP vault. Windows uses current-user DPAPI. Linux requires /usr/bin/secret-tool from libsecret and a compatible Secret Service. Session-only storage requires explicit selection. macOS Keychain is future work.
 - [x] **Task 04C.1** — Google OAuth architecture and dependency assessment accepted.
 - [x] **Task 04C.2** — Allowlisted email diagnostics and guarded WPF authentication error presentation implemented. All five independent review findings were corrected and verified offline. Native Windows authentication and cache verification remains mandatory before deployment.
-- [ ] **Task 04C.3** — Next implementation checkpoint. Build the shared Google OAuth service with replaceable client configuration after authorization. Installing the Google OAuth dependency requires explicit approval.
+- [x] **Task 04C.0A** — Assessed the existing SQLite and PKCS advisories and verified the proposed remediation in disposable fixtures.
+- [x] **Task 04C.0B** — Applied the two approved Core references. All three original advisories cleared across eight audited graphs.
+- [x] **Task 04C.0C** — Independent High review passed. The publishing documentation finding was corrected in Task 04C.0D.
+- [x] **Task 04C.0D** — Approved dependency remediation commit. Self-contained release verification explicitly selected serviced runtime packs. See [DEPENDENCY-ASSESSMENT.md](DEPENDENCY-ASSESSMENT.md).
+- [ ] **Task 04C.3** — Shared Google OAuth implementation is next and remains unstarted. Phase A Google dependency findings are preserved in HANDOVER.md.
 - [ ] **Task 04D** — Gmail API mailbox adapter.
 - [ ] **Task 05** — WPF Gmail integration.
 - [ ] **Task 06** — Controlled provider validation.

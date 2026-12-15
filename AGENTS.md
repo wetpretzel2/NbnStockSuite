@@ -29,7 +29,7 @@ Repository: [https://github.com/wetpretzel2/NbnStockSuite.git](https://github.co
 
 ## Known implementation snapshot
 
-Remote inspection identified .NET 10, Avalonia 12.1.0, Fluent theme, DataGrid and compiled bindings. Core references MailKit 4.16.0, Microsoft.Data.Sqlite 10.0.4 and PdfPig 0.1.14. Verify versions locally.
+Remote inspection identified .NET 10, Avalonia 12.1.0, Fluent theme, DataGrid and compiled bindings. The original Core snapshot used MailKit 4.16.0, Microsoft.Data.Sqlite 10.0.4 and PdfPig 0.1.14. See the dependency checkpoint below for the approved security update.
 
 MainWindow currently has Inventory, Receive, Consume and Refresh commands. Bulk Receive, Bulk Consume, User Items, Reports and Settings were visible but unbound. App.axaml maps Inventory, Receive and Consume view models to views. MainWindowViewModel creates page view models on navigation; refresh currently targets inventory. InventoryViewModel uses InventoryService.GetCurrentInventory and sorts serialised stock first, with technician-supplied items last. ReceiveViewModel stages batches, validates quantity and serials, strips leading S and checks duplicates. Individual repository writes warrant an atomicity audit. Consume implementation requires further inspection.
 
@@ -83,3 +83,7 @@ Keep credential keys isolated by provider, validated stable subject, OAuth clien
 ## Expected first response
 
 Return current branch and working-tree status, project structure, build results, production/Avalonia divergence, workflow parity matrix, risks, and a proposed next small task. Clearly distinguish verified findings from assumptions.
+
+## Task 04C.3 dependency checkpoint
+
+Google.Apis.Auth 1.79.0 is approved subject to Phase A verification. The approved Task 04C.0B Core remediation uses Microsoft.Data.Sqlite 10.0.16 and a direct System.Security.Cryptography.Pkcs 10.0.16 reference. Independent High review passed and the publishing documentation finding was corrected. Task 04C.3 is next and remains unstarted. See HANDOVER.md for verification and deployment requirements. The private pilot uses External Testing, whose refresh grants are expected to require reauthorization after seven days. Concurrent WPF and Avalonia use of the same stored Google credential is unsupported during the pilot.
