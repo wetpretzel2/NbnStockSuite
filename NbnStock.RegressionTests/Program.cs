@@ -225,7 +225,7 @@ await RunAsync("Cancellation propagates, cleans up and disposes without acknowle
     var mailbox = new FakeMailbox();
     mailbox.Messages["cancel"] = [Card("213")];
     var logged = false;
-    var service = new EmailHookService(() => mailbox, (_, _) => logged = true);
+    var service = new EmailHookService(() => mailbox, _ => logged = true);
     string? staged = null;
     try
     {
@@ -259,7 +259,7 @@ await RunAsync("Cancellation during retrieval reaches the caller without logging
     };
     mailbox.Messages["fetch"] = [Card("214")];
     var logged = false;
-    var service = new EmailHookService(() => mailbox, (_, _) => logged = true);
+    var service = new EmailHookService(() => mailbox, _ => logged = true);
     var processor = new JobCardProcessor(service, File.ReadAllText, database);
     try
     {
@@ -281,7 +281,7 @@ await RunAsync("Cancellation during retrieval reaches the caller without logging
 await RunAsync("Mailbox search failure propagates and disposes the session", async database =>
 {
     var mailbox = new FakeMailbox { SearchFailure = new IOException("Search failed") };
-    var service = new EmailHookService(() => mailbox, (_, error) => throw error);
+    var service = new EmailHookService(() => mailbox, _ => throw new InvalidOperationException("Unexpected diagnostic."));
     try
     {
         await new JobCardProcessor(service, File.ReadAllText, database).RunSyncAsync();
@@ -316,12 +316,12 @@ await RunAsync("Retrieval cancellation survives mailbox disposal failure", async
         DisposalFailure = disposal
     };
     mailbox.Messages["cancel"] = [Card("215")];
-    var diagnostics = new List<Exception>();
-    var service = new EmailHookService(() => mailbox, (_, error) => diagnostics.Add(error));
+    var diagnostics = new List<SyncDiagnostic>();
+    var service = new EmailHookService(() => mailbox, diagnostics.Add);
     var sync = new JobCardProcessor(service, File.ReadAllText, database).RunSyncAsync(source.Token);
     await ExpectOriginal(sync, cancellation, nameof(FakeMailbox.GetAttachmentsAsync));
     if (!sync.IsCanceled || mailbox.FetchToken != source.Token || mailbox.Attempts != 0 ||
-        mailbox.DisposalCount != 1 || !diagnostics.SequenceEqual([disposal]))
+        mailbox.DisposalCount != 1 || diagnostics.Single().Operation != SyncOperation.MailboxDisposal)
         throw new Exception("Cancellation, disposal or secondary diagnostics were lost.");
     ExpectState(database, 0, 5, 5);
 });
@@ -331,13 +331,13 @@ await RunAsync("Search failure survives disposal and diagnostic failures", async
     var search = new IOException("Search failed");
     var disposal = new IOException("Disposal failed");
     var mailbox = new FakeMailbox { SearchFailure = search, DisposalFailure = disposal };
-    var service = new EmailHookService(() => mailbox, (_, _) => throw new IOException("Logger unavailable"));
+    var service = new EmailHookService(() => mailbox, _ => throw new IOException("Logger unavailable"));
     var fallback = await CaptureStandardError(async () =>
     {
         var sync = new JobCardProcessor(service, File.ReadAllText, database).RunSyncAsync();
         await ExpectOriginal(sync, search, nameof(FakeMailbox.GetUnreadJobCardIdsAsync));
     });
-    if (mailbox.DisposalCount != 1 || !fallback.Contains(disposal.Message) || !fallback.Contains("Logger unavailable"))
+    if (mailbox.DisposalCount != 1 || !fallback.Contains(nameof(SyncOperation.MailboxDisposal)) || !fallback.Contains("diagnostic logger failed"))
         throw new Exception("Secondary disposal and logging failures were not observable.");
     ExpectState(database, 0, 5, 5);
 });
@@ -347,7 +347,7 @@ await RunAsync("Standalone disposal failure surfaces after successful acknowledg
     var disposal = new IOException("Disposal failed");
     var mailbox = new FakeMailbox { DisposalFailure = disposal };
     mailbox.Messages["done"] = [Card("216")];
-    var service = new EmailHookService(() => mailbox, (_, _) => { });
+    var service = new EmailHookService(() => mailbox, _ => { });
     await ExpectOriginal(new JobCardProcessor(service, File.ReadAllText, database).RunSyncAsync(), disposal);
     if (mailbox.DisposalCount != 1 || !mailbox.Acknowledged.SequenceEqual(["done"]))
         throw new Exception("Expected successful acknowledgement before disposal.");
@@ -358,8 +358,8 @@ await RunAsync("PDF failure and secondary cleanup failure retain their attachmen
 {
     var mailbox = new FakeMailbox();
     mailbox.Messages["pair"] = [Card("217"), Card("218")];
-    var diagnostics = new List<(string Context, Exception Error)>();
-    var service = new EmailHookService(() => mailbox, (context, error) => diagnostics.Add((context, error)));
+    var diagnostics = new List<SyncDiagnostic>();
+    var service = new EmailHookService(() => mailbox, diagnostics.Add);
     var processing = new InvalidDataException("Extraction failed");
     var extracted = 0;
     string ExtractWithFailure(string path)
@@ -373,9 +373,9 @@ await RunAsync("PDF failure and secondary cleanup failure retain their attachmen
 
     var result = await new JobCardProcessor(service, ExtractWithFailure, database).RunSyncAsync();
     if (result != (0, 1) || mailbox.Attempts != 0 || diagnostics.Count != 2 ||
-        !diagnostics.All(d => d.Context.Contains("pair") && d.Context.Contains("PDF attachment #2")) ||
-        !diagnostics.Any(d => d.Error is DirectoryNotFoundException && d.Context.Contains("cleanup")) ||
-        !diagnostics.Any(d => d.Error == processing) ||
+        !diagnostics.All(d => d.MessageOrdinal == 1 && d.AttachmentOrdinal == 2 && d.CorrelationId == diagnostics[0].CorrelationId) ||
+        !diagnostics.Any(d => d.Operation == SyncOperation.TemporaryCleanup && d.Category == SyncFailureCategory.LocalIo) ||
+        !diagnostics.Any(d => d.Operation == SyncOperation.PdfProcessing && d.Category == SyncFailureCategory.InvalidData) ||
         processing.StackTrace?.Contains(nameof(ExtractWithFailure)) != true)
         throw new Exception("Missing original PDF failure, stack, ordinal or secondary cleanup diagnostic.");
     ExpectState(database, 1, 4, 5);
@@ -385,14 +385,15 @@ await RunAsync("Standalone temporary cleanup failure prevents acknowledgement", 
 {
     var mailbox = new FakeMailbox();
     mailbox.Messages["cleanup"] = [Card("219")];
-    var diagnostics = new List<Exception>();
-    var service = new EmailHookService(() => mailbox, (_, error) => diagnostics.Add(error));
+    var diagnostics = new List<SyncDiagnostic>();
+    var service = new EmailHookService(() => mailbox, diagnostics.Add);
     var result = await service.ProcessUnreadJobCardsAsync(path =>
     {
         Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
         return Task.CompletedTask;
     });
-    if (result != (0, 1) || mailbox.Attempts != 0 || diagnostics.Single() is not DirectoryNotFoundException)
+    if (result != (0, 1) || mailbox.Attempts != 0 || diagnostics.Single() is not
+        { Operation: SyncOperation.TemporaryCleanup, Category: SyncFailureCategory.LocalIo, MessageOrdinal: 1, AttachmentOrdinal: 1 })
         throw new Exception("Standalone cleanup failure was lost.");
     ExpectState(database, 0, 5, 5);
 });
@@ -402,14 +403,14 @@ await RunAsync("Logging failure preserves both diagnostics and permits the next 
     var mailbox = new FakeMailbox();
     mailbox.Messages["empty"] = [];
     mailbox.Messages["next"] = [Card("220")];
-    var service = new EmailHookService(() => mailbox, (_, _) => throw new IOException("Log write failed"));
+    var service = new EmailHookService(() => mailbox, _ => throw new IOException("Log write failed"));
     var fallback = await CaptureStandardError(async () =>
     {
         var result = await new JobCardProcessor(service, File.ReadAllText, database).RunSyncAsync();
         if (result != (1, 1) || !mailbox.Acknowledged.SequenceEqual(["next"]))
             throw new Exception("Logging failure disrupted the next message.");
     });
-    if (!fallback.Contains("empty") || !fallback.Contains("no PDF attachments") || !fallback.Contains("Log write failed"))
+    if (!fallback.Contains("MessageOrdinal = 1") || !fallback.Contains(nameof(SyncOperation.MissingPdf)) || !fallback.Contains("diagnostic logger failed"))
         throw new Exception("Fallback diagnostics lost the processing or logging failure.");
     ExpectState(database, 1, 4, 5);
 });
@@ -419,8 +420,8 @@ await RunAsync("Cancellation after stock commit prevents acknowledgement", async
     using var source = new CancellationTokenSource();
     var mailbox = new FakeMailbox();
     mailbox.Messages["before"] = [Card("221")];
-    var diagnostics = new List<Exception>();
-    var service = new EmailHookService(() => mailbox, (_, error) => diagnostics.Add(error));
+    var diagnostics = new List<SyncDiagnostic>();
+    var service = new EmailHookService(() => mailbox, diagnostics.Add);
     var sync = service.ProcessUnreadJobCardsAsync(path =>
     {
         Process(database, File.ReadAllText(path));
@@ -450,8 +451,8 @@ await RunAsync("Provider cancellation during acknowledgement propagates and repl
         OnAcknowledge = token => { received = token; source.Cancel(); throw cancellation; }
     };
     mailbox.Messages["uncertain"] = [Card("222")];
-    var diagnostics = new List<Exception>();
-    var service = new EmailHookService(() => mailbox, (_, error) => diagnostics.Add(error));
+    var diagnostics = new List<SyncDiagnostic>();
+    var service = new EmailHookService(() => mailbox, diagnostics.Add);
     var sync = new JobCardProcessor(service, File.ReadAllText, database).RunSyncAsync(source.Token);
     await ExpectOriginal(sync, cancellation, nameof(FakeMailbox.MarkAsReadAsync));
     if (!sync.IsCanceled || received != source.Token || mailbox.Attempts != 1 ||
@@ -470,7 +471,7 @@ await RunAsync("Successful final acknowledgement wins concurrent cancellation", 
     using var source = new CancellationTokenSource();
     var mailbox = new FakeMailbox { OnAcknowledge = _ => source.Cancel() };
     mailbox.Messages["last"] = [Card("223")];
-    var service = new EmailHookService(() => mailbox, (_, _) => { });
+    var service = new EmailHookService(() => mailbox, _ => { });
     var result = await new JobCardProcessor(service, File.ReadAllText, database).RunSyncAsync(source.Token);
     if (!source.IsCancellationRequested || result != (1, 0) ||
         !mailbox.Acknowledged.SequenceEqual(["last"]) || mailbox.DisposalCount != 1)
@@ -485,8 +486,8 @@ await RunAsync("Repeated sync on one processor creates and disposes one mailbox 
     var second = new FakeMailbox();
     second.Messages["two"] = [Card("225")];
     var sessions = new Queue<FakeMailbox>([first, second]);
-    var diagnostics = new List<Exception>();
-    var service = new EmailHookService(() => sessions.Dequeue(), (_, error) => diagnostics.Add(error));
+    var diagnostics = new List<SyncDiagnostic>();
+    var service = new EmailHookService(() => sessions.Dequeue(), diagnostics.Add);
     var processor = new JobCardProcessor(service, File.ReadAllText, database);
     if (await processor.RunSyncAsync() != (1, 0) || sessions.Count != 1 ||
         first.DisposalCount != 1 || !first.Acknowledged.SequenceEqual(["one"]) || second.Disposed)
@@ -535,8 +536,8 @@ static JobCardAttachment Card(string id, string name = "job.pdf") =>
 static async Task Sync(string database, FakeMailbox mailbox, int processed, int errors, params string[] acknowledged)
 {
     var paths = new HashSet<string>();
-    var failures = new List<Exception>();
-    var service = new EmailHookService(() => mailbox, (_, error) => failures.Add(error));
+    var failures = new List<SyncDiagnostic>();
+    var service = new EmailHookService(() => mailbox, failures.Add);
     // Substitute synthetic text for PdfPig only. Use the real coordinator, parser and stock transaction.
     var processor = new JobCardProcessor(service, path =>
     {
@@ -550,12 +551,13 @@ static async Task Sync(string database, FakeMailbox mailbox, int processed, int 
     if (result != (processed, errors) || failures.Count != errors ||
         !mailbox.Acknowledged.SequenceEqual(acknowledged) || !mailbox.Disposed ||
         paths.Any(path => Directory.Exists(Path.GetDirectoryName(path))))
-        throw new Exception($"Unexpected sync result {result}, acknowledgement or cleanup failure.",
-            failures.FirstOrDefault());
+        throw new Exception($"Unexpected sync result {result}, acknowledgement or cleanup failure. {failures.FirstOrDefault()}");
 }
 
 await CredentialTests.RunAsync();
 await SecurityTests.RunAsync();
+await DiagnosticTests.RunAsync();
+MicrosoftSignInTests.Run();
 
 static Task Run(string name, Action<string> test) => RunAsync(name, database =>
 {

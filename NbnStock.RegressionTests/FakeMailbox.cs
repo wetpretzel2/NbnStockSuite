@@ -10,6 +10,7 @@ internal sealed class FakeMailbox : IJobCardMailbox
     public Exception? DisposalFailure { get; init; }
     public Action<CancellationToken>? OnFetch { get; init; }
     public Action<CancellationToken>? OnAcknowledge { get; init; }
+    public Func<ValueTask>? OnDispose { get; init; }
     public CancellationToken? FetchToken { get; private set; }
     public bool Disposed => DisposalCount > 0;
     public int DisposalCount { get; private set; }
@@ -47,6 +48,8 @@ internal sealed class FakeMailbox : IJobCardMailbox
     public ValueTask DisposeAsync()
     {
         DisposalCount++;
-        return DisposalFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(DisposalFailure);
+        if (DisposalFailure is not null)
+            return ValueTask.FromException(DisposalFailure);
+        return OnDispose?.Invoke() ?? ValueTask.CompletedTask;
     }
 }

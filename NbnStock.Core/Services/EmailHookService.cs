@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Text.Json.Serialization;
 using NbnStock.Core.Models;
 
@@ -27,18 +28,24 @@ public class EmailConfig
 
 public class EmailHookService
 {
-    private readonly Func<string?, IJobCardMailbox> _openMailbox;
-    private readonly Action<string, Exception>? _logError;
+    private readonly Func<string?, Guid, IJobCardMailbox> _openMailbox;
+    private readonly Func<Guid> _newCorrelationId;
+    private readonly Action<SyncDiagnostic>? _logError;
+    private readonly string? _applicationDataRoot;
 
     public EmailHookService(EmailConfig config)
-    {
-        _openMailbox = token => new MailKitJobCardMailbox(config, token);
-    }
+        : this((token, correlationId) => new MailKitJobCardMailbox(config, token, correlationId), Guid.NewGuid) { }
 
-    public EmailHookService(Func<IJobCardMailbox> mailboxFactory, Action<string, Exception>? logError = null)
+    public EmailHookService(Func<IJobCardMailbox> mailboxFactory, Action<SyncDiagnostic>? logError = null)
+        : this((_, _) => mailboxFactory(), Guid.NewGuid, logError) { }
+
+    internal EmailHookService(Func<string?, Guid, IJobCardMailbox> mailboxFactory, Func<Guid> newCorrelationId,
+        Action<SyncDiagnostic>? logError = null, string? applicationDataRoot = null)
     {
-        _openMailbox = _ => mailboxFactory();
+        _openMailbox = mailboxFactory;
+        _newCorrelationId = newCorrelationId;
         _logError = logError;
+        _applicationDataRoot = applicationDataRoot;
     }
 
     /// <summary>
@@ -51,11 +58,12 @@ public class EmailHookService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var mailbox = _openMailbox(freshAccessToken);
+        var correlationId = _newCorrelationId();
+        var mailbox = _openMailbox(freshAccessToken, correlationId);
         var completed = false;
         try
         {
-            var result = await ProcessMessagesAsync(mailbox, processPdfAsync, cancellationToken);
+            var result = await ProcessMessagesAsync(mailbox, processPdfAsync, correlationId, cancellationToken);
             completed = true;
             return result;
         }
@@ -68,23 +76,23 @@ public class EmailHookService
             catch (Exception disposalError) when (!completed)
             {
                 // Leave the original exception (including cancellation) in flight.
-                ReportError("Mailbox disposal", disposalError);
+                ReportError(new(SyncOperation.MailboxDisposal, correlationId), disposalError);
             }
         }
     }
 
     private async Task<(int Processed, int Errors)> ProcessMessagesAsync(IJobCardMailbox mailbox,
-        Func<string, Task> processPdfAsync, CancellationToken cancellationToken)
+        Func<string, Task> processPdfAsync, Guid correlationId, CancellationToken cancellationToken)
     {
         var processed = 0;
         var errors = 0;
         var ids = await mailbox.GetUnreadJobCardIdsAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        var messageOrdinal = 0;
         foreach (var id in ids)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var messageContext = $"Message ID: {id}";
-            var context = messageContext;
+            var context = new SyncDiagnostic(SyncOperation.AttachmentRetrieval, correlationId, ++messageOrdinal);
             try
             {
                 var attachments = await mailbox.GetAttachmentsAsync(id, cancellationToken);
@@ -96,16 +104,26 @@ public class EmailHookService
                     if (!JobCardAttachment.IsPdf(attachment.FileName, attachment.MediaType))
                         continue;
 
-                    context = $"{messageContext}, PDF attachment #{count + 1}";
-                    await ProcessTemporaryPdfAsync(attachment.Content, processPdfAsync, context, cancellationToken);
+                    context = context with { Operation = SyncOperation.PdfProcessing, AttachmentOrdinal = count + 1 };
+                    var cleanupFailure = await ProcessTemporaryPdfAsync(attachment.Content, processPdfAsync, context,
+                        cancellationToken);
+                    if (cleanupFailure is not null)
+                    {
+                        context = context with { Operation = SyncOperation.TemporaryCleanup };
+                        ExceptionDispatchInfo.Throw(cleanupFailure);
+                    }
                     count++;
-                    context = messageContext;
+                    context = context with { Operation = SyncOperation.AttachmentRetrieval, AttachmentOrdinal = null };
                 }
 
                 if (count == 0)
+                {
+                    context = context with { Operation = SyncOperation.MissingPdf };
                     throw new InvalidDataException("Completed Jobs email contains no PDF attachments.");
+                }
 
                 cancellationToken.ThrowIfCancellationRequested();
+                context = context with { Operation = SyncOperation.Acknowledgement, AttachmentOrdinal = null };
                 await mailbox.MarkAsReadAsync(id, cancellationToken);
                 processed += count;
             }
@@ -120,11 +138,12 @@ public class EmailHookService
         return (processed, errors);
     }
 
-    private async Task ProcessTemporaryPdfAsync(byte[] content, Func<string, Task> processPdfAsync,
-        string context, CancellationToken cancellationToken)
+    private async Task<Exception?> ProcessTemporaryPdfAsync(byte[] content, Func<string, Task> processPdfAsync,
+        SyncDiagnostic context, CancellationToken cancellationToken)
     {
         var directory = Directory.CreateTempSubdirectory("nbn-job-");
         var completed = false;
+        Exception? cleanupFailure = null;
         try
         {
             var path = Path.Combine(directory.FullName, "card.pdf");
@@ -139,41 +158,17 @@ public class EmailHookService
             {
                 directory.Delete(recursive: true);
             }
-            catch (Exception cleanupError) when (!completed)
+            catch (Exception cleanupError)
             {
-                ReportError($"{context}, temporary directory cleanup", cleanupError);
+                if (completed)
+                    cleanupFailure = cleanupError;
+                else
+                    ReportError(context with { Operation = SyncOperation.TemporaryCleanup }, cleanupError);
             }
         }
+        return cleanupFailure;
     }
 
-    private void ReportError(string context, Exception error) => SyncDiagnostics.Report(context, error, _logError);
-}
-
-internal static class SyncDiagnostics
-{
-    internal static void Report(string context, Exception error, Action<string, Exception>? logger = null)
-    {
-        try
-        {
-            (logger ?? LogSyncError)(context, error);
-        }
-        catch (Exception loggingError)
-        {
-            // Keep both failures observable even when the log directory is unavailable.
-            try { System.Diagnostics.Trace.TraceError("{0}: {1}\nLogging failed: {2}", context, error, loggingError); }
-            catch (Exception) { /* A failing trace listener must not interrupt sync. */ }
-            try { Console.Error.WriteLine($"{context}: {error}\nLogging failed: {loggingError}"); }
-            catch (Exception) { /* Standard error may also be unavailable. */ }
-        }
-    }
-
-    private static void LogSyncError(string context, Exception exception)
-    {
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "NbnStockSuite", "JobCardErrors");
-        Directory.CreateDirectory(folder);
-        File.AppendAllText(Path.Combine(folder, "sync-errors.txt"),
-            $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {context}{Environment.NewLine}" +
-            $"{exception}{Environment.NewLine}{Environment.NewLine}");
-    }
+    private void ReportError(SyncDiagnostic context, Exception error) =>
+        SyncDiagnostics.ReportFailure(context, error, _logError, _applicationDataRoot);
 }

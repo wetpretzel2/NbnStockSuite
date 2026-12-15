@@ -18,7 +18,7 @@ public partial class EmailSettingsWindow : Window
     private readonly string[] _scopes = new[] { "https://outlook.office.com/IMAP.AccessAsUser.All", "offline_access" };
     private readonly WindowsCredentialVault _vault = new();
 
-    private IPublicClientApplication _pca;
+    private readonly MicrosoftSignIn<IPublicClientApplication> _signIn = new();
     private bool _recoveryRequired;
     private bool _loadFailed;
 
@@ -28,22 +28,24 @@ public partial class EmailSettingsWindow : Window
         LoadCurrentSettings();
     }
 
-    private async Task InitializeAuth()
-    {
-        if (_pca != null) return;
+    private IPublicClientApplication InitializeAuth() =>
+        _signIn.GetOrInitialize(CreateClient, InitializeProtectedCache);
 
-        _pca = PublicClientApplicationBuilder.Create(ClientId)
+    private static IPublicClientApplication CreateClient() =>
+        PublicClientApplicationBuilder.Create(ClientId)
             .WithAuthority(AzureCloudInstance.AzurePublic, TenantId)
             .WithDefaultRedirectUri()
             .Build();
 
+    private static void InitializeProtectedCache(IPublicClientApplication candidate)
+    {
         var cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "NbnStockSuite");
         if (!Directory.Exists(cacheDir)) Directory.CreateDirectory(cacheDir);
         var cacheFilePath = Path.Combine(cacheDir, CacheFileName);
 
         // Wire up the token cache storage events correctly
-        _pca.UserTokenCache.SetBeforeAccess(args =>
+        candidate.UserTokenCache.SetBeforeAccess(args =>
         {
             if (File.Exists(cacheFilePath))
                 try
@@ -62,7 +64,7 @@ public partial class EmailSettingsWindow : Window
                 }
         });
 
-        _pca.UserTokenCache.SetAfterAccess(args =>
+        candidate.UserTokenCache.SetAfterAccess(args =>
         {
             if (args.HasStateChanged)
             {
@@ -122,24 +124,28 @@ public partial class EmailSettingsWindow : Window
 
     private async void BtnSignInM365_Click(object sender, RoutedEventArgs e)
     {
-        await InitializeAuth();
-
         BtnSignInM365.IsEnabled = false;
         BtnSignInM365.Content = "Authenticating...";
 
         try
         {
-            var result = await _pca.AcquireTokenInteractive(_scopes).ExecuteAsync();
+            var client = InitializeAuth();
+            var result = await client.AcquireTokenInteractive(_scopes).ExecuteAsync();
 
             TxtEmail.Text = result.Account.Username;
 
-            TxtTokenStatus.Text = "Successfully Authenticated!";
-            TxtTokenStatus.Foreground = new SolidColorBrush(Colors.Green);
+            SetSignInStatus(_signIn.Succeeded(), Brushes.Green);
+        }
+        catch (Exception error) when (error is OperationCanceledException ||
+            error is MsalClientException { ErrorCode: MsalError.AuthenticationCanceledError })
+        {
+            SetSignInStatus(_signIn.Cancelled(), Brushes.Gray);
         }
         catch (Exception)
         {
-            MessageBox.Show("Microsoft sign-in failed. Check connectivity and try again.", "Authentication Error", MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            SetSignInStatus(_signIn.Failed(), Brushes.Gray);
+            MessageBox.Show(EmailErrorPresentation.MessageFor(EmailErrorOperation.MicrosoftSignIn),
+                "Authentication Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -148,14 +154,20 @@ public partial class EmailSettingsWindow : Window
         }
     }
 
-    // Call this public method from your background Job Card / Email Hook Sync Service
-    public async Task<string> GetTokenAsync()
+    private void SetSignInStatus(string message, Brush foreground)
     {
-        await InitializeAuth();
-        var accounts = await _pca.GetAccountsAsync();
+        TxtTokenStatus.Text = message;
+        TxtTokenStatus.Foreground = foreground;
+    }
+
+    // Call this public method from your background Job Card / Email Hook Sync Service
+    public async Task<string?> GetTokenAsync()
+    {
         try
         {
-            var result = await _pca.AcquireTokenSilent(_scopes, accounts.FirstOrDefault()).ExecuteAsync();
+            var client = InitializeAuth();
+            var accounts = await client.GetAccountsAsync();
+            var result = await client.AcquireTokenSilent(_scopes, accounts.FirstOrDefault()).ExecuteAsync();
             return result.AccessToken;
         }
         catch (MsalUiRequiredException)

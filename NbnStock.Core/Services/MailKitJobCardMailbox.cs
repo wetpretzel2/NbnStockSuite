@@ -7,26 +7,39 @@ using NbnStock.Core.Models;
 
 namespace NbnStock.Core.Services;
 
-public sealed class MailKitJobCardMailbox(EmailConfig config, string? freshAccessToken = null) : IJobCardMailbox
+public sealed class MailKitJobCardMailbox : IJobCardMailbox
 {
     private readonly ImapClient _client = new();
+    private readonly EmailConfig _config;
+    private readonly string? _freshAccessToken;
+    private readonly Guid _correlationId;
     private IMailFolder Inbox => _client.Inbox ?? throw new InvalidOperationException("IMAP inbox unavailable.");
+
+    public MailKitJobCardMailbox(EmailConfig config, string? freshAccessToken = null)
+        : this(config, freshAccessToken, Guid.NewGuid()) { }
+
+    internal MailKitJobCardMailbox(EmailConfig config, string? freshAccessToken, Guid correlationId)
+    {
+        _config = config;
+        _freshAccessToken = freshAccessToken;
+        _correlationId = correlationId;
+    }
 
     public async Task<IReadOnlyList<string>> GetUnreadJobCardIdsAsync(CancellationToken cancellationToken = default)
     {
-        var security = config.UseSsl ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
-        await _client.ConnectAsync(config.ImapServer, config.Port, security, cancellationToken);
-        if (config.ProviderType is EmailProvider.Microsoft365 or EmailProvider.GoogleWorkspace)
+        var security = _config.UseSsl ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
+        await _client.ConnectAsync(_config.ImapServer, _config.Port, security, cancellationToken);
+        if (_config.ProviderType is EmailProvider.Microsoft365 or EmailProvider.GoogleWorkspace)
         {
-            var token = string.IsNullOrEmpty(freshAccessToken) ? config.AccessToken : freshAccessToken;
+            var token = string.IsNullOrEmpty(_freshAccessToken) ? _config.AccessToken : _freshAccessToken;
             if (string.IsNullOrEmpty(token))
                 throw new InvalidOperationException("OAuth Access Token is missing or expired. Please sign in via Settings.");
 
-            await _client.AuthenticateAsync(new SaslMechanismOAuth2(config.Username, token), cancellationToken);
+            await _client.AuthenticateAsync(new SaslMechanismOAuth2(_config.Username, token), cancellationToken);
         }
         else
         {
-            await _client.AuthenticateAsync(config.Username, config.Password, cancellationToken);
+            await _client.AuthenticateAsync(_config.Username, _config.Password, cancellationToken);
         }
 
         var inbox = Inbox;
@@ -59,24 +72,26 @@ public sealed class MailKitJobCardMailbox(EmailConfig config, string? freshAcces
     public Task MarkAsReadAsync(string messageId, CancellationToken cancellationToken = default) =>
         Inbox.AddFlagsAsync(UniqueId.Parse(messageId), MessageFlags.Seen, true, cancellationToken);
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() =>
+        DisposeClientAsync(() => _client.IsConnected ? _client.DisconnectAsync(true) : Task.CompletedTask, _client.Dispose);
+
+    internal async ValueTask DisposeClientAsync(Func<Task> disconnect, Action dispose, Action<SyncDiagnostic>? logger = null)
     {
         var disconnected = false;
         try
         {
-            if (_client.IsConnected)
-                await _client.DisconnectAsync(true);
+            await disconnect();
             disconnected = true;
         }
         finally
         {
             try
             {
-                _client.Dispose();
+                dispose();
             }
             catch (Exception disposalError) when (!disconnected)
             {
-                SyncDiagnostics.Report("IMAP client disposal after disconnect failure", disposalError);
+                SyncDiagnostics.ReportFailure(new(SyncOperation.ImapClientDisposal, _correlationId), disposalError, logger);
             }
         }
     }

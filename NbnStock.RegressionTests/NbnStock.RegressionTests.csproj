@@ -8,5 +8,8 @@
     <ItemGroup>
         <ProjectReference Include="../NbnStock.Core/NbnStock.Core.csproj"/>
         <ProjectReference Include="../NbnStock.Platform/NbnStock.Platform.csproj" />
+        <Compile Include="../NbnStock.Windows/Services/MicrosoftSignIn.cs" Link="MicrosoftSignIn.cs" />
+        <EmbeddedResource Include="../NbnStock.Windows/MainWindow.xaml.cs" LogicalName="Wpf.MainWindow" />
+        <EmbeddedResource Include="../NbnStock.Windows/EmailSettingsWindow.xaml.cs" LogicalName="Wpf.EmailSettingsWindow" />
     </ItemGroup>
 </Project>

@@ -58,7 +58,7 @@ Keep platform adapters outside Core. Windows and Linux are primary targets. macO
 
 Coordinate settings reads, migrations and writes with the per-file lock. Keep its empty .lock file in place. Validate before replacing settings and require explicit recovery for an unreadable IMAP password. Require TLS on connect or mandatory STARTTLS. Do not run older settings writers alongside the new ones.
 
-Keep credential keys isolated by provider, validated stable subject, OAuth client, purpose and environment. Use nonempty strict UTF-8 up to 4096 bytes without NUL. Run native Linux credential tests only through [the isolated keyring harness](NbnStock.RegressionTests/KEYRING.md). Never target an active desktop keyring. Review raw exception logging before adding Google HTTP errors.
+Keep credential keys isolated by provider, validated stable subject, OAuth client, purpose and environment. Use nonempty strict UTF-8 up to 4096 bytes without NUL. Run native Linux credential tests only through [the isolated keyring harness](NbnStock.RegressionTests/KEYRING.md). Never target an active desktop keyring. Keep email diagnostics allowlisted. Pass only controlled operations and categories, locally generated per-sync correlation IDs and ordinals, and numeric HTTP status codes from 100 through 599 to diagnostic sinks. Keep raw provider exceptions in exception propagation paths. Use fixed application-authored email error messages and test future HTTP diagnostics with synthetic secrets and disposable log roots.
 
 ## Implementation sequence
 

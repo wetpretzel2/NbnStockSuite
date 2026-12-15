@@ -221,51 +221,48 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 1. Validate if we have a basic setup at all
-        if (config == null || string.IsNullOrEmpty(config.Username))
+        var operation = EmailErrorOperation.Sync;
+        try
         {
-            MessageBox.Show("You need to configure your email settings before syncing job cards.", "Settings Required",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            new EmailSettingsWindow { Owner = this }.ShowDialog();
-            return;
-        }
-
-        var isM365 = config.ProviderType == EmailProvider.Microsoft365;
-
-        // 2. If it's legacy IMAP, ensure they have an App Password saved
-        if (!isM365 && string.IsNullOrEmpty(config.Password))
-        {
-            MessageBox.Show("You need to enter an App Password for your email before syncing.", "Password Required",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            new EmailSettingsWindow { Owner = this }.ShowDialog();
-            return;
-        }
-
-        // 3. If it's Microsoft 365, grab the fresh OAuth token silently from your cache
-        if (isM365)
-        {
-            var authWindow = new EmailSettingsWindow();
-            var activeToken = await authWindow.GetTokenAsync();
-
-            if (string.IsNullOrEmpty(activeToken))
+            if (config == null || string.IsNullOrEmpty(config.Username))
             {
-                MessageBox.Show(
-                    "Your Microsoft session has expired or is invalid. Please open Settings and Sign In again.",
-                    "Authentication Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("You need to configure your email settings before syncing job cards.", "Settings Required",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
                 new EmailSettingsWindow { Owner = this }.ShowDialog();
                 return;
             }
 
-            // Inject the fresh token directly into the config object in memory.
-            // This ensures JobCardProcessor and EmailHookService use the active token!
-            config.AccessToken = activeToken;
-        }
+            var isM365 = config.ProviderType == EmailProvider.Microsoft365;
+            if (!isM365 && string.IsNullOrEmpty(config.Password))
+            {
+                MessageBox.Show("You need to enter an App Password for your email before syncing.", "Password Required",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                new EmailSettingsWindow { Owner = this }.ShowDialog();
+                return;
+            }
 
-        BtnSyncJobCards.IsEnabled = false;
-        BtnSyncJobCards.Content = "Syncing...";
+            BtnSyncJobCards.IsEnabled = false;
+            BtnSyncJobCards.Content = "Syncing...";
 
-        try
-        {
+            if (isM365)
+            {
+                operation = EmailErrorOperation.MicrosoftTokenAcquisition;
+                var authWindow = new EmailSettingsWindow();
+                var activeToken = await authWindow.GetTokenAsync();
+
+                if (string.IsNullOrEmpty(activeToken))
+                {
+                    MessageBox.Show(
+                        "Your Microsoft session has expired or is invalid. Please open Settings and Sign In again.",
+                        "Authentication Required", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    new EmailSettingsWindow { Owner = this }.ShowDialog();
+                    return;
+                }
+
+                config.AccessToken = activeToken;
+            }
+
+            operation = EmailErrorOperation.Sync;
             // The processor now receives the config containing the fresh AccessToken
             var processor = new JobCardProcessor(config);
             var result = await processor.RunSyncAsync();
@@ -275,12 +272,14 @@ public partial class MainWindow : Window
 
             LoadStockItems(); // Refresh grids
         }
-        catch (Exception ex)
+        catch (OperationCanceledException)
         {
-            // Generalized the error message so it applies to both legacy and modern auth
-            MessageBox.Show(
-                $"Failed to sync job cards: {ex.Message}\n\nCheck your authentication and network settings.",
-                "Sync Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            // Cancellation leaves the sync available for retry.
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(EmailErrorPresentation.MessageFor(operation), "Sync Error", MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
         finally
         {
